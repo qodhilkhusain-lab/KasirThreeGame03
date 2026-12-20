@@ -164,6 +164,9 @@ nav small{margin-top:2px;font-size:11px}
 .monitor-summary small{white-space:nowrap}
 .monitor-summary i{height:28px;border-left:1px solid #ffffff2a}
 .monitor-card{min-height:180px;display:flex;flex-direction:column;gap:12px}
+.monitor-card[role="button"]{cursor:pointer}
+.monitor-card[role="button"]:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+.play-duration{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .monitor-top{display:flex;align-items:center;gap:8px}
 .monitor-unit-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .monitor-top .tag{margin-left:auto}

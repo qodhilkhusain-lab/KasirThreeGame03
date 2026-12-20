@@ -8,14 +8,22 @@ const pendingMenuEvents=new Map(),pendingMenuEventTimers=new Map();
 
 const unitOf=id=>units.find(u=>u.id==id)||{rate:0,name:'?'};
 const elapsedSeconds=s=>Math.max(0,Math.floor((new Date(s.ended_at||Date.now())-new Date(s.started_at))/1000));
+const playedDuration=s=>{const minutes=Math.floor(elapsedSeconds(s)/60);return `${Math.floor(minutes/60)} jam ${minutes%60} menit`};
 const clock=n=>{const h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return [h,m,s].map(v=>String(v).padStart(2,'0')).join(':')};
 const remainingSeconds=s=>{const end=s.planned_end_at?new Date(s.planned_end_at).getTime():new Date(s.started_at).getTime()+s.planned_min*60000;return Math.max(0,Math.ceil((end-Date.now())/1000))};
 const timer=s=>clock(s.planned_min?remainingSeconds(s):elapsedSeconds(s));
+const cashierUnitSessions=active=>active.map(unit=>({unit,session:sess.find(s=>s.unit_id==unit.id&&s.status=='open')})).sort((a,b)=>{
+ const rank=x=>x.session?(x.session.planned_min?0:1):2,rankDiff=rank(a)-rank(b);
+ if(rankDiff)return rankDiff;
+ if(a.session?.planned_min)return remainingSeconds(a.session)-remainingSeconds(b.session);
+ return a.unit.name.localeCompare(b.unit.name,'id');
+});
 const timeUrgency=s=>{if(!s.planned_min)return'';const left=remainingSeconds(s);return left<=0?'time-expired':left<=60?'time-critical':left<=300?'time-warning':''};
 const timeStatus=s=>s.planned_min?(remainingSeconds(s)<=0?'WAKTU HABIS':remainingSeconds(s)<=300?`HAMPIR HABIS · ${timer(s)}`:`Sisa waktu · ${timer(s)}`):`${timerLabel(s)} · ${timer(s)}`;
 const plannedDurations=[60,120,180,240,300];
 const durationName=m=>m<60?`${m} menit`:m%60?`${Math.floor(m/60)} jam ${m%60} menit`:`${m/60} jam`;
 const timerLabel=s=>s.planned_min?'Sisa waktu':'LOSS · Durasi berjalan';
+const sessionDurationText=s=>`Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'} · Sudah main: ${playedDuration(s)}`;
 const plannedHours=s=>s.planned_end_at?Math.max(0,new Date(s.planned_end_at)-new Date(s.started_at))/3600000:s.planned_min/60;
 const fee=s=>s.planned_min?Math.round(unitOf(s.unit_id).rate*plannedHours(s)):Math.ceil(unitOf(s.unit_id).rate*elapsedSeconds(s)/3600);
 const menu=s=>(s.items||[]).reduce((a,i)=>a+i.price*i.qty,0);
@@ -51,7 +59,20 @@ const transactionDetails=s=>{
 };
 const list=a=>a.map(s=>`<div class="card transaction-history-row"><div><b>${htmlText(unitOf(s.unit_id).name)}</b><small class="m">${htmlText(s.staff_name||'Penjaga tidak dicatat')} · ${htmlText(s.method||'')}</small>${transactionDetails(s)}</div><b>${rp(tot(s))}</b></div>`).join('')||'<p class="m">Belum ada data</p>';
 const expenseRow=e=>{const author=e.author,role=author?.role=='owner'?'Owner':author?.role=='employee'?'Karyawan':'User';return `<div class="card catalog-item"><span><b>${htmlText(e.category)}</b><small class="m">${htmlText(e.date)} · ${htmlText(e.note||'Tanpa keterangan')}</small><small class="m">Dicatat oleh ${htmlText(author?.name||'Pencatat tidak tercatat')} · ${author?.name?role:'-'}</small><strong>${rp(e.amount)}</strong></span>${me.role=='owner'?`<div class="catalog-actions"><button onclick="editExpense(${e.id})">Edit</button><button onclick="deleteExpense(${e.id})">Hapus</button></div>`:''}</div>`};
-const biayaView=()=>`<div class="card"><input id="ek" placeholder="${me.role=='employee'?'Barang yang dibeli':'Nama pengeluaran (listrik, belanja…)'}"><input id="ec" placeholder="Keterangan"><input id="ea" type="number" placeholder="Jumlah"><button class="pri" onclick="addE()">Simpan biaya</button></div>${exps.map(expenseRow).join('')||'<p class="m">Belum ada pengeluaran</p>'}`;
+const expenseForm=()=>`<div class="card"><input id="ek" placeholder="${me.role=='employee'?'Barang yang dibeli':'Nama pengeluaran (listrik, belanja…)'}"><input id="ec" placeholder="Keterangan"><input id="ea" type="number" placeholder="Jumlah"><button class="pri" onclick="addE()">Simpan biaya</button></div>`;
+const expenseGroupsView=(rows,emptyMessage='Belum ada pengeluaran')=>{
+ const groups=new Map();
+ rows.forEach(e=>{const date=e.date||'Tanggal tidak tercatat';if(!groups.has(date))groups.set(date,[]);groups.get(date).push(e)});
+ return [...groups].sort(([a],[b])=>b.localeCompare(a)).map(([date,items])=>{
+  const label=/^\d{4}-\d{2}-\d{2}$/.test(date)?new Date(`${date}T00:00:00`).toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):date;
+  const total=items.reduce((sum,e)=>sum+Number(e.amount||0),0);
+  return `<section class="card expense-day"><div class="row"><span><b>${htmlText(label)}</b><small class="m">${items.length} catatan</small></span><b>${rp(total)}</b></div>${items.map(expenseRow).join('')}</section>`;
+ }).join('')||`<p class="m">${htmlText(emptyMessage)}</p>`;
+};
+const biayaView=()=>{
+ const today=dateKey(new Date()),todayExpenses=exps.filter(e=>dateKey(e.date)==today);
+ return `${expenseForm()}<h4>Pengeluaran hari ini</h4>${expenseGroupsView(todayExpenses,'Belum ada pengeluaran hari ini')}`;
+};
 
 async function load(){
  const r=await Promise.all([
@@ -239,7 +260,7 @@ function updateSessionCard(sid){
    monitor.classList.remove('monitor-active','time-warning','time-critical','time-expired');monitor.classList.add('monitor-free');monitor.removeAttribute('data-session-id');
    monitor.querySelector('.monitor-indicator')?.classList.remove('in-use');
    const state=monitor.querySelector('.monitor-state');if(state)state.textContent='Tersedia';
-   monitor.querySelector('.monitor-reading')?.remove();monitor.querySelector('[data-session-status]')?.remove();
+   monitor.querySelector('.monitor-reading')?.remove();monitor.querySelector('[data-session-status]')?.remove();monitor.querySelector('[data-play-duration]')?.remove();
    if(!monitor.querySelector('.monitor-hint')){const hint=document.createElement('p');hint.className='m monitor-hint';hint.textContent='Belum ada sesi aktif';monitor.append(hint)}
   }
  }
@@ -251,6 +272,9 @@ function updateOwnerMonitorCard(card,session){
  card.querySelector('.monitor-indicator')?.classList.add('in-use');
  const state=card.querySelector('.monitor-state');if(state)state.textContent='Sedang digunakan';
  card.querySelector('.monitor-hint')?.remove();
+ let duration=card.querySelector('[data-play-duration]');
+ if(!duration){duration=document.createElement('small');duration.className='play-duration';duration.dataset.playDuration='';card.querySelector('.monitor-unit-heading')?.after(duration)}
+ duration.textContent=sessionDurationText(session);
  let reading=card.querySelector('.monitor-reading');
  if(!reading){reading=document.createElement('div');reading.className='monitor-reading';reading.innerHTML='<small></small><strong></strong>';card.append(reading)}
  reading.querySelector('small').textContent=session.planned_min?'SISA WAKTU':'WAKTU BERJALAN';
@@ -275,12 +299,14 @@ function updateSessionCards(){
   if(unitCard){
    setUrgencyClass(unitCard,urgency);
    const status=unitCard.querySelector('[data-session-status]'),amount=unitCard.querySelector('.total-panel strong');
+   const duration=unitCard.querySelector('[data-play-duration]');if(duration)duration.textContent=sessionDurationText(s);
    if(status){setUrgencyClass(status,urgency);status.textContent=timeStatus(s)}
    if(amount)amount.textContent=rp(paymentState(s).due)
   }
   if(monitorCard){
    setUrgencyClass(monitorCard,urgency);
    const status=monitorCard.querySelector('[data-session-status]'),reading=monitorCard.querySelector('.monitor-reading strong');
+   const duration=monitorCard.querySelector('[data-play-duration]');if(duration)duration.textContent=sessionDurationText(s);
    if(status){setUrgencyClass(status,urgency);status.textContent=timeStatus(s)}
    if(reading)reading.textContent=timer(s)
   }
@@ -368,18 +394,13 @@ async function fin(id){
 const kasirView=()=>{
  const active=units.filter(u=>u.active).sort((a,b)=>a.name.localeCompare(b.name,'id'));
  const occupied=active.filter(u=>sess.some(s=>s.unit_id==u.id&&s.status=='open')).length;
- const cards=active.map(u=>({unit:u,session:sess.find(x=>x.unit_id==u.id&&x.status=='open')})).sort((a,b)=>{
-  const rank=x=>x.session?(x.session.planned_min?0:1):2,rankDiff=rank(a)-rank(b);
-  if(rankDiff)return rankDiff;
-  if(a.session?.planned_min)return remainingSeconds(a.session)-remainingSeconds(b.session);
-  return a.unit.name.localeCompare(b.unit.name,'id');
- });
+ const cards=cashierUnitSessions(active);
  return `<section class="monitor-header"><div><span class="eyebrow">STATUS KASIR</span><h2>Status penggunaan TV</h2><p class="m">Lihat unit yang sedang digunakan dan sisa waktunya.</p></div><div class="monitor-summary"><span><b>${occupied}</b><small>Dipakai</small></span><i></i><span><b>${active.length-occupied}</b><small>Tersedia</small></span></div></section>
  <div class="grid">${cards.map(({unit:u,session:s})=>unitCardHtml(u,s)).join('')}</div>`;
 };
 const unitCardHtml=(u,s)=>{
  const urgency=s?timeUrgency(s):'';
- return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`
+ return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<small class="play-duration" data-play-duration>${sessionDurationText(s)}</small><span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`
 };
 
 // ---- Mulai halaman: role = 'owner' | 'employee' ----

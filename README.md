@@ -107,23 +107,29 @@ Karyawan:
   masih berjalan sebelum mengakhiri shift.
 - Ketuk TV yang sedang main untuk tambah menu, pindah ke TV kosong, atau
   selesai & bayar. Memindahkan sesi tidak mengubah waktu, pesanan, atau
-  pembayaran yang sudah tercatat.
-- Tab Riwayat: transaksi selesai milik sendiri hari ini, termasuk rincian
-  pesanan serta waktu mulai dan selesai bermain.
-- Tab Biaya: catat pembelian karyawan; setiap catatan menampilkan nama dan
-  peran pencatat, sedangkan karyawan hanya melihat biaya miliknya sendiri.
+  pembayaran yang sudah tercatat. Kartu sesi menampilkan durasi yang diambil
+  serta waktu yang sudah dimainkan dalam jam dan menit.
+- Tab Riwayat: hanya menampilkan rekap pemasukan transaksi selesai hari ini,
+  dirinci per shift dan per transaksi, termasuk pesanan serta waktu mulai dan
+  selesai bermain.
+- Tab Biaya: hanya menampilkan catatan biaya hari ini, dikelompokkan per hari
+  beserta totalnya. Karyawan hanya melihat biaya miliknya.
 Owner:
 - Laporan: pemasukan, pengeluaran, saldo, per petugas (hari/minggu/bulan),
   dan pencarian transaksi berdasarkan rentang tanggal.
 - Katalog: daftar unit PS dan menu terpisah, bisa diedit atau dinonaktifkan.
   Foto unit dapat diganti; gambar otomatis diperkecil maksimal 640 piksel.
-- Kasir: hanya memantau TV yang sedang digunakan, sisa waktu, dan unit yang
-  tersedia. Owner tidak dapat memulai sesi atau melakukan transaksi dari sini.
+- Kasir: memantau TV dengan durasi yang paling dekat habis di urutan teratas,
+  dilanjutkan sesi LOSS dan TV tersedia. Tekan kartu TV aktif untuk melihat
+  rincian pesanan, waktu, pembayaran, dan sisa tagihan. Kartu TV juga
+  menampilkan durasi yang diambil dan waktu yang sudah dimainkan. Owner tidak
+  dapat memulai sesi atau melakukan transaksi dari sini.
 - Laporan menampilkan pendapatan per shift dan penjaga, serta dapat menghapus
   transaksi yang tidak sesuai. Setiap transaksi menampilkan rincian pesanan
   serta waktu mulai dan selesai bermain.
-- Biaya: lihat biaya owner dan karyawan beserta nama pencatat; owner dapat
-  mencatat, mengubah, atau menghapus pengeluaran.
+- Biaya: lihat biaya owner dan karyawan dalam rekap harian beserta nama
+  pencatat. Owner dapat mencari berdasarkan rentang tanggal, mencatat,
+  mengubah, atau menghapus pengeluaran.
 Karyawan:
 - Kasir: memulai sesi, mencatat menu, mengubah waktu, dan memproses pembayaran.
 - Sesi berdurasi terurut dari yang paling dekat selesai; indikator berubah

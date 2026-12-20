@@ -1,5 +1,6 @@
 // Halaman OWNER: Laporan, Kasir, Katalog, Biaya
 let reportRange=null,reportSessions=[],reportFrom='',reportTo='',reportError='';
+let expenseRange=null,expenseFrom='',expenseTo='',expenseError='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const categories=['Makanan','Minuman','Snack'];
 function resizeUnitPhoto(file){
@@ -32,12 +33,36 @@ const row=(item,kind)=>`<div class="card catalog-item"><span><b>${esc(item.name)
 const transactionList=a=>a.map(s=>`<div class="card transaction-row"><div><b>${esc(unitOf(s.unit_id).name)}</b><small class="m">${esc(s.staff_name||'Penjaga tidak dicatat')} · Shift ${esc(s.shift_name||'tidak dicatat')}</small>${transactionDetails(s)}</div><span class="transaction-actions"><b>${rp(tot(s))}</b><button onclick="deleteTransaction(${s.id})">Hapus</button></span></div>`).join('')||'<p class="m">Belum ada data</p>';
 const choosePeriod=p=>{per=p;reportRange=null;reportSessions=[];reportFrom='';reportTo='';reportError='';render()};
 const inRange=(d,r)=>{const k=dateKey(d);return(!r.from||k>=r.from)&&(!r.to||k<=r.to)};
+function ownerExpenseView(){
+ const rows=expenseRange?exps.filter(e=>inRange(e.date,expenseRange)):exps;
+ const total=rows.reduce((sum,e)=>sum+Number(e.amount||0),0);
+ return `${expenseForm()}
+ <div class="card report-search"><h4>Cari biaya berdasarkan tanggal</h4><div class="date-fields"><label>Dari<input id="expenseFrom" type="date" value="${expenseFrom}"></label><label>Sampai<input id="expenseTo" type="date" value="${expenseTo}"></label></div>
+ <div class="report-actions"><button class="pri" onclick="searchExpenses()">Cari tanggal</button><button onclick="clearExpenseFilter()">Hapus filter</button></div>${expenseError?`<p class="error">${esc(expenseError)}</p>`:''}</div>
+ <div class="card"><small class="m">${expenseRange?'Total biaya sesuai filter':'Total semua biaya'}</small><h2>${rp(total)}</h2><small class="m">${rows.length} catatan</small></div>
+ <h4>Pengeluaran per hari</h4>${expenseGroupsView(rows)}`;
+}
+function searchExpenses(){
+ expenseFrom=$('#expenseFrom').value;expenseTo=$('#expenseTo').value;expenseError='';
+ if(expenseFrom&&expenseTo&&expenseFrom>expenseTo){expenseError='Tanggal awal harus sebelum atau sama dengan tanggal akhir.';render();return}
+ expenseRange=expenseFrom||expenseTo?{from:expenseFrom,to:expenseTo}:null;render()
+}
+function clearExpenseFilter(){expenseFrom='';expenseTo='';expenseError='';expenseRange=null;render()}
+function ownerSessionDetail(id){
+ const s=sess.find(x=>x.id==id&&x.status=='open');if(!s){alert('Sesi aktif tidak ditemukan.');return}
+ const payment=paymentState(s);
+ modal(`<h3>Detail transaksi · ${esc(unitOf(s.unit_id).name)}</h3>
+ <p class="m">${esc(s.staff_name||'Penjaga tidak dicatat')} · Shift ${esc(s.shift_name||'tidak dicatat')}</p>
+ <p class="m">${sessionDurationText(s)}</p>
+ <div class="payment-lines"><div><span>Rental</span><b>${rp(payment.rental)}</b></div><div><span>Menu</span><b>${rp(payment.menuTotal)}</b></div><div><span>Sudah dibayar</span><b>${rp(payment.rentalPaid+payment.menuPaid)}</b></div><div><span>Sisa tagihan</span><b>${rp(payment.due)}</b></div></div>
+ ${transactionDetails(s)}<button class="pri" onclick="shut()">Tutup</button>`);
+}
 const ownerMonitorView=()=>{
- const active=units.filter(u=>u.active).sort((a,b)=>a.name.localeCompare(b.name,'id'));
+ const active=units.filter(u=>u.active),cards=cashierUnitSessions(active);
  const occupied=active.filter(u=>sess.some(s=>s.unit_id==u.id&&s.status=='open')).length;
  return `<section class="monitor-header"><div><span class="eyebrow">PEMANTAUAN LANGSUNG</span><h2>Status penggunaan TV</h2><p class="m">Lihat unit yang sedang digunakan dan sisa waktunya.</p></div><div class="monitor-summary"><span><b>${occupied}</b><small>Dipakai</small></span><i></i><span><b>${active.length-occupied}</b><small>Tersedia</small></span></div></section>
-  <div class="grid monitor-grid">${active.map(u=>{const s=sess.find(x=>x.unit_id==u.id&&x.status=='open'),urgency=s?timeUrgency(s):'';
-   return `<article class="card monitor-card ${s?'monitor-active':'monitor-free'} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''}><div class="monitor-top"><span class="monitor-indicator ${s?'in-use':''}"></span><span class="monitor-state">${s?'Sedang digunakan':'Tersedia'}</span><span class="tag unit-type">${esc(u.type)}</span></div><div class="monitor-unit-heading"><h3>${esc(u.name)}</h3><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<div class="monitor-reading"><small>${s.planned_min?'SISA WAKTU':'WAKTU BERJALAN'}</small><strong>${timer(s)}</strong></div><span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span>`:'<p class="m monitor-hint">Belum ada sesi aktif</p>'}</article>`}).join('')||'<p class="m">Belum ada unit PS aktif di katalog.</p>'}</div>`;
+  <div class="grid monitor-grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
+   return `<article class="card monitor-card ${s?'monitor-active':'monitor-free'} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}" role="button" tabindex="0" aria-label="Lihat detail TV ${esc(u.name)}" onclick="ownerSessionDetail(${s.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ownerSessionDetail(${s.id})}"`:''}><div class="monitor-top"><span class="monitor-indicator ${s?'in-use':''}"></span><span class="monitor-state">${s?'Sedang digunakan':'Tersedia'}</span><span class="tag unit-type">${esc(u.type)}</span></div><div class="monitor-unit-heading"><h3>${esc(u.name)}</h3><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<small class="play-duration" data-play-duration>${sessionDurationText(s)}</small><div class="monitor-reading"><small>${htmlText(timerLabel(s).toUpperCase())}</small><strong>${timer(s)}</strong></div><span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span>`:'<p class="m monitor-hint">Belum ada sesi aktif</p>'}</article>`}).join('')||'<p class="m">Belum ada unit PS aktif di katalog.</p>'}</div>`;
 };
 const V={
  kasir:ownerMonitorView,
@@ -59,7 +84,7 @@ const V={
   ${unitsList.map(u=>row(u,'unit')).join('')||'<p class="m">Belum ada unit PS</p>'}
   <h4>Daftar menu tambahan</h4><div class="card"><input id="pn" placeholder="Nama menu"><select id="pc">${categories.map(c=>`<option>${c}</option>`).join('')}</select><input id="pp" type="number" placeholder="Harga"><input id="ps" type="number" placeholder="Stok (kosong = tanpa batas)"><button class="pri" onclick="addP()">Tambah menu</button></div>
   ${productsList.map(p=>row(p,'product')).join('')||'<p class="m">Belum ada menu tambahan</p>'}`},
- biaya:biayaView
+ biaya:ownerExpenseView
 };
 
 async function searchReport(){
