@@ -2,7 +2,7 @@
 const db=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true}});
 const $=s=>document.querySelector(s),rp=n=>'Rp '+Math.round(n||0).toLocaleString('id-ID');
 const htmlText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let me,units=[],prods=[],sess=[],exps=[],tab,TABS=[],per='hari',guardName='',shiftName='',shiftStorageKey='',activeShift=null;
+let me,units=[],prods=[],sess=[],exps=[],tab,TABS=[],per='hari',guardName='',shiftName='',shiftStorageKey='',activeShift=null,featureTransition=false;
 
 const unitOf=id=>units.find(u=>u.id==id)||{rate:0,name:'?'};
 const elapsedSeconds=s=>Math.max(0,Math.floor((new Date(s.ended_at||Date.now())-new Date(s.started_at))/1000));
@@ -11,6 +11,7 @@ const remainingSeconds=s=>{const end=s.planned_end_at?new Date(s.planned_end_at)
 const timer=s=>clock(s.planned_min?remainingSeconds(s):elapsedSeconds(s));
 const timeUrgency=s=>{if(!s.planned_min)return'';const left=remainingSeconds(s);return left<=0?'time-expired':left<=60?'time-critical':left<=300?'time-warning':''};
 const timeStatus=s=>s.planned_min?(remainingSeconds(s)<=0?'WAKTU HABIS':remainingSeconds(s)<=300?`HAMPIR HABIS · ${timer(s)}`:`Sisa waktu · ${timer(s)}`):`${timerLabel(s)} · ${timer(s)}`;
+const plannedDurations=[60,120,180,240,300];
 const durationName=m=>m<60?`${m} menit`:m%60?`${Math.floor(m/60)} jam ${m%60} menit`:`${m/60} jam`;
 const timerLabel=s=>s.planned_min?'Sisa waktu':'LOSS · Durasi berjalan';
 const plannedHours=s=>s.planned_end_at?Math.max(0,new Date(s.planned_end_at)-new Date(s.started_at))/3600000:s.planned_min/60;
@@ -39,7 +40,7 @@ async function load(){
 }
 const modal=h=>{$('#md').innerHTML=`<div class="ov" onclick="if(event.target==this)shut()"><div class="sheet">${h}</div></div>`};
 const shut=()=>$('#md').innerHTML='';
-const go=t=>{tab=t;render();if(me.role=='employee'&&t=='kasir'&&!activeShift)editShift()};
+const go=t=>{featureTransition=t!=tab;tab=t;render();featureTransition=false;if(me.role=='employee'&&t=='kasir'&&!activeShift)editShift()};
 const refresh=async()=>{await load();render()};
 const logout=()=>db.auth.signOut().then(()=>location.replace('index.html'));
 
@@ -52,7 +53,7 @@ async function addE(){
 
 function render(){
  const shiftControl=me.role=='employee'&&tab=='kasir'?(activeShift?` · Shift ${htmlText(shiftName)} · ${htmlText(guardName)} · <a onclick="finishShift()">Selesaikan shift</a>`:` · <a onclick="editShift()">Atur shift</a>`):'';
- $('#app').innerHTML=`<header><b class="brand"><img class="brand-mark" src="assets/three-game-mark.png" alt=""><span>THREE GAME</span></b><span class="m">${htmlText(me.name)} · ${htmlText(me.role)}${shiftControl} · <a onclick="logout()">Keluar</a></span></header><main>${V[tab]()}</main><nav>${TABS.map(t=>`<a class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')">${t[1]}<small>${t[2]}</small></a>`).join('')}</nav>`;
+ $('#app').innerHTML=`<header><b class="brand"><img class="brand-mark" src="assets/three-game-mark.png" alt=""><span>THREE GAME</span></b><span class="m">${htmlText(me.name)} · ${htmlText(me.role)}${shiftControl} · <a onclick="logout()">Keluar</a></span></header><main${featureTransition?' class="feature-transition"':''}>${V[tab]()}</main><nav>${TABS.map(t=>`<a class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')">${t[1]}<small>${t[2]}</small></a>`).join('')}</nav>`;
 }
 
 // ---- Kasir (dipakai karyawan & owner) ----
@@ -92,7 +93,7 @@ async function finishShift(){
  if(!data){alert('Shift ini sudah berakhir. Muat ulang halaman untuk memperbarui status.');return}
  activeShift=null;guardName='';shiftName='';render()
 }
-function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[30,60,90,120,180,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
+function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[...plannedDurations,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
 async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga dan shift sebelum mulai.');editShift();return}const{error}=await db.from('sessions').insert({unit_id:id,staff_name:guardName,shift_name:shiftName,planned_min:m||null});if(error){alert(error.message);return}shut();refresh()}
 
 function detail(id,method='Tunai'){const s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Makanan','Minuman','Snack'];
@@ -192,7 +193,7 @@ async function paySelectedMenu(id){
 }
 function editTime(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
- const elapsed=elapsedSeconds(s),choices=[30,60,90,120,180];
+ const elapsed=elapsedSeconds(s),choices=plannedDurations;
  modal(`<h3>Ubah waktu bermain</h3><p class="m">${timerLabel(s)}: ${timer(s)}</p><p>Waktu berjalan: ${clock(elapsed)}. Pilih total durasi sejak mulai:</p>
  <div class="grid">${choices.map(m=>`<button onclick="applyDuration(${id},${m})" ${m*60<=elapsed?'disabled':''}>${durationName(m)}</button>`).join('')}</div>
  ${s.planned_min?`<button class="pri" onclick="changeToLoss(${id})">Ubah ke LOSS</button>`:'<p class="m">Pilih durasi untuk mengubah sesi LOSS.</p>'}`);
