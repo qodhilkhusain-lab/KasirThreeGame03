@@ -1,0 +1,279 @@
+// Fungsi bersama untuk halaman karyawan & owner
+const db=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true}});
+const $=s=>document.querySelector(s),rp=n=>'Rp '+Math.round(n||0).toLocaleString('id-ID');
+const htmlText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let me,units=[],prods=[],sess=[],exps=[],tab,TABS=[],per='hari',guardName='',shiftName='',shiftStorageKey='',activeShift=null;
+
+const unitOf=id=>units.find(u=>u.id==id)||{rate:0,name:'?'};
+const elapsedSeconds=s=>Math.max(0,Math.floor((new Date(s.ended_at||Date.now())-new Date(s.started_at))/1000));
+const clock=n=>{const h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;return [h,m,s].map(v=>String(v).padStart(2,'0')).join(':')};
+const remainingSeconds=s=>{const end=s.planned_end_at?new Date(s.planned_end_at).getTime():new Date(s.started_at).getTime()+s.planned_min*60000;return Math.max(0,Math.ceil((end-Date.now())/1000))};
+const timer=s=>clock(s.planned_min?remainingSeconds(s):elapsedSeconds(s));
+const timeUrgency=s=>{if(!s.planned_min)return'';const left=remainingSeconds(s);return left<=0?'time-expired':left<=60?'time-critical':left<=300?'time-warning':''};
+const timeStatus=s=>s.planned_min?(remainingSeconds(s)<=0?'WAKTU HABIS':remainingSeconds(s)<=300?`HAMPIR HABIS · ${timer(s)}`:`Sisa waktu · ${timer(s)}`):`${timerLabel(s)} · ${timer(s)}`;
+const durationName=m=>m<60?`${m} menit`:m%60?`${Math.floor(m/60)} jam ${m%60} menit`:`${m/60} jam`;
+const timerLabel=s=>s.planned_min?'Sisa waktu':'LOSS · Durasi berjalan';
+const plannedHours=s=>s.planned_end_at?Math.max(0,new Date(s.planned_end_at)-new Date(s.started_at))/3600000:s.planned_min/60;
+const fee=s=>s.planned_min?Math.round(unitOf(s.unit_id).rate*plannedHours(s)):Math.ceil(unitOf(s.unit_id).rate*elapsedSeconds(s)/3600);
+const menu=s=>(s.items||[]).reduce((a,i)=>a+i.price*i.qty,0);
+const menuLinePayments=s=>{const items=s.items||[],explicit=items.reduce((a,i)=>a+Math.min(i.price*i.qty,Math.max(0,Number(i.paid_amount||0))),0);let credit=Math.max(0,Number(s.menu_paid||0)-explicit);const lines=items.map(i=>{const total=i.price*i.qty,paid=Math.min(total,Math.max(0,Number(i.paid_amount||0))),used=Math.min(total-paid,credit);credit-=used;return{id:i.id,paid:paid+used,due:total-paid-used}});return{lines,credit}};
+const tot=s=>(s.status=='done'?s.rental_fee:fee(s))+menu(s);
+const paymentState=s=>{const rental=fee(s),menuTotal=menu(s),rentalPaid=Number(s.rental_paid||0),menuPaid=Number(s.menu_paid||0),rentalCredit=Math.max(0,rentalPaid-rental),lines=menuLinePayments(s),menuDue=lines.lines.reduce((a,i)=>a+i.due,0);return{rental,menuTotal,rentalPaid,menuPaid,rentalDue:Math.max(0,rental-rentalPaid),menuDue,credit:rentalCredit+lines.credit,due:Math.max(0,rental-rentalPaid)+menuDue}};
+const inP=(d,p)=>{d=new Date(d);const n=new Date();return p=='hari'?d.toDateString()==n.toDateString():p=='minggu'?n-d<6048e5:d.getMonth()==n.getMonth()&&d.getFullYear()==n.getFullYear()};
+const dateKey=d=>{if(typeof d=='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d))return d;d=new Date(d);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const transactionDetails=s=>{
+ const orders=(s.items||[]).map(i=>`<li>${htmlText(i.name)} ×${Number(i.qty)||0} · ${rp((Number(i.price)||0)*(Number(i.qty)||0))}</li>`).join('');
+ return `<div class="transaction-details"><small>Mulai main: ${htmlText(new Date(s.started_at).toLocaleString('id-ID'))}</small><small>Selesai: ${s.ended_at?htmlText(new Date(s.ended_at).toLocaleString('id-ID')):'Belum tercatat'}</small><div class="transaction-orders"><small>Pesanan</small>${orders?`<ul>${orders}</ul>`:'<small>Tidak ada pesanan</small>'}</div></div>`;
+};
+const list=a=>a.map(s=>`<div class="card transaction-history-row"><div><b>${htmlText(unitOf(s.unit_id).name)}</b><small class="m">${htmlText(s.staff_name||'Penjaga tidak dicatat')} · ${htmlText(s.method||'')}</small>${transactionDetails(s)}</div><b>${rp(tot(s))}</b></div>`).join('')||'<p class="m">Belum ada data</p>';
+const expenseRow=e=>{const author=e.author,role=author?.role=='owner'?'Owner':author?.role=='employee'?'Karyawan':'User';return `<div class="card catalog-item"><span><b>${htmlText(e.category)}</b><small class="m">${htmlText(e.date)} · ${htmlText(e.note||'Tanpa keterangan')}</small><small class="m">Dicatat oleh ${htmlText(author?.name||'Pencatat tidak tercatat')} · ${author?.name?role:'-'}</small><strong>${rp(e.amount)}</strong></span>${me.role=='owner'?`<div class="catalog-actions"><button onclick="editExpense(${e.id})">Edit</button><button onclick="deleteExpense(${e.id})">Hapus</button></div>`:''}</div>`};
+const biayaView=()=>`<div class="card"><input id="ek" placeholder="${me.role=='employee'?'Barang yang dibeli':'Nama pengeluaran (listrik, belanja…)'}"><input id="ec" placeholder="Keterangan"><input id="ea" type="number" placeholder="Jumlah"><button class="pri" onclick="addE()">Simpan biaya</button></div>${exps.map(expenseRow).join('')||'<p class="m">Belum ada pengeluaran</p>'}`;
+
+async function load(){
+ const r=await Promise.all([
+  db.from('units').select().order('name'),
+  db.from('products').select().order('name'),
+  db.from('sessions').select().order('started_at',{ascending:false}).limit(1000),
+  db.from('expenses').select('*, author:profiles(name,role)').order('date',{ascending:false})]);
+ [units,prods,sess,exps]=r.map(x=>x.data||[]);
+}
+const modal=h=>{$('#md').innerHTML=`<div class="ov" onclick="if(event.target==this)shut()"><div class="sheet">${h}</div></div>`};
+const shut=()=>$('#md').innerHTML='';
+const go=t=>{tab=t;render();if(me.role=='employee'&&t=='kasir'&&!activeShift)editShift()};
+const refresh=async()=>{await load();render()};
+const logout=()=>db.auth.signOut().then(()=>location.replace('index.html'));
+
+async function addE(){
+ const category=$('#ek').value.trim(),note=$('#ec').value.trim(),amount=Number($('#ea').value);
+ if(!category||!Number.isInteger(amount)||amount<=0){alert('Nama pengeluaran dan jumlah yang valid wajib diisi.');return}
+ const{error}=await db.from('expenses').insert({category,note,amount,created_by:me.id});
+ if(error){alert(error.code=='42501'?'Database menolak biaya ini. Jalankan migrasi biaya pada README di Supabase SQL Editor, lalu coba lagi.':error.message);return}refresh()
+}
+
+function render(){
+ const shiftControl=me.role=='employee'&&tab=='kasir'?(activeShift?` · Shift ${htmlText(shiftName)} · ${htmlText(guardName)} · <a onclick="finishShift()">Selesaikan shift</a>`:` · <a onclick="editShift()">Atur shift</a>`):'';
+ $('#app').innerHTML=`<header><b class="brand"><img class="brand-mark" src="assets/three-game-mark.png" alt=""><span>THREE GAME</span></b><span class="m">${htmlText(me.name)} · ${htmlText(me.role)}${shiftControl} · <a onclick="logout()">Keluar</a></span></header><main>${V[tab]()}</main><nav>${TABS.map(t=>`<a class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')">${t[1]}<small>${t[2]}</small></a>`).join('')}</nav>`;
+}
+
+// ---- Kasir (dipakai karyawan & owner) ----
+function editShift(){if(activeShift)return;modal(`<h3>Atur shift penjaga</h3><input id="guardName" placeholder="Nama penjaga" value="${htmlText(me.name)}"><input id="shiftName" placeholder="Nama shift, contoh: Pagi"><button class="pri" onclick="saveShift()">Mulai shift</button>`)}
+async function persistShift(name,shift){
+ const{data,error}=await db.from('staff_shifts').insert({guard_name:name,shift_name:shift}).select().single();
+ if(error){
+  if(error.code=='23505'){
+   const{data:existing,error:readError}=await db.from('staff_shifts').select().eq('staff_id',me.id).is('ended_at',null).maybeSingle();
+   if(readError){alert(`Gagal membaca shift aktif: ${readError.message}`);return false}
+   if(existing){activeShift=existing;guardName=existing.guard_name;shiftName=existing.shift_name;return true}
+  }
+  alert(error.code=='23505'?'Shift aktif sudah ada untuk akun ini. Muat ulang halaman untuk melanjutkan shift tersebut.':`Gagal menyimpan shift: ${error.message}`);return false
+ }
+ activeShift=data;guardName=data.guard_name;shiftName=data.shift_name;
+ localStorage.removeItem(`${shiftStorageKey}-guard`);localStorage.removeItem(`${shiftStorageKey}-name`);
+ return true
+}
+async function saveShift(){
+ const name=$('#guardName').value.trim(),shift=$('#shiftName').value.trim();
+ if(!name||!shift){alert('Nama penjaga dan nama shift wajib diisi.');return}
+ if(!await persistShift(name,shift))return;
+ shut();render()
+}
+async function saveLegacyShift(){
+ if(!await persistShift(guardName,shiftName))return;
+ render()
+}
+async function finishShift(){
+ if(!activeShift)return;
+ const{data:openSession,error:sessionError}=await db.from('sessions').select('id').eq('staff_id',me.id).eq('status','open').limit(1).maybeSingle();
+ if(sessionError){alert(`Gagal memeriksa sesi rental aktif: ${sessionError.message}`);return}
+ if(openSession){alert('Selesaikan semua sesi rental yang masih berjalan sebelum mengakhiri shift.');return}
+ if(!confirm(`Akhiri shift ${shiftName} · ${guardName}?`))return;
+ const{data,error}=await db.from('staff_shifts').update({ended_at:new Date().toISOString()}).eq('id',activeShift.id).is('ended_at',null).select().maybeSingle();
+ if(error){alert(`Gagal mengakhiri shift: ${error.message}`);return}
+ if(!data){alert('Shift ini sudah berakhir. Muat ulang halaman untuk memperbarui status.');return}
+ activeShift=null;guardName='';shiftName='';render()
+}
+function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[30,60,90,120,180,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
+async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga dan shift sebelum mulai.');editShift();return}const{error}=await db.from('sessions').insert({unit_id:id,staff_name:guardName,shift_name:shiftName,planned_min:m||null});if(error){alert(error.message);return}shut();refresh()}
+
+function detail(id,method='Tunai'){const s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Makanan','Minuman','Snack'];
+ const cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
+ const menuItems=prods.filter(p=>p.active&&p.stock!==0);
+ const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>`<button class="menu-product" onclick="add(${id},${p.id})"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-add-mark" aria-hidden="true">+</span></button>`).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
+ const linePayments=menuLinePayments(s).lines;
+ const orderHtml=(s.items||[]).map((i,index)=>{const line=linePayments[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>';
+ modal(`<div class="payment-panel">
+  <div class="payment-session-heading"><div><h3>${unitName}</h3><p class="m" data-live-session="${id}">${timerLabel(s)}: <span id="detailTimer">${timer(s)}</span></p></div><div class="payment-session-actions"><button class="time-edit" onclick="editTime(${id})">Ubah waktu</button><button class="time-edit" onclick="moveSession(${id},$('#mt').value)">Pindah TV</button></div></div>
+  <h4>Pembayaran</h4>
+  <div class="payment-lines"><div><span>Rental</span><b id="detailRental">${rp(pay.rental)}</b></div><div><span>Menu</span><b id="detailMenu">${rp(pay.menuTotal)}</b></div><div><span>Sudah dibayar</span><b id="detailPaid">${rp(pay.rentalPaid+pay.menuPaid)}</b></div></div>
+  <div class="payment-credit" id="detailCreditRow" ${pay.credit?'':'hidden'}><span>Kredit / kelebihan bayar</span><b id="detailCredit">${rp(pay.credit)}</b></div>
+  <div class="total-panel"><span><small>Sisa tagihan</small><strong id="detailDue">${rp(pay.due)}</strong></span></div>
+  <select id="mt"><option ${method=='Tunai'?'selected':''}>Tunai</option><option ${method=='QRIS'?'selected':''}>QRIS</option></select>
+   <div class="payment-orders"><h4>Menu dipesan · pilih yang akan dibayar</h4>${orderHtml}</div>
+  <div class="payment-buttons"><button onclick="payRental(${id})" ${pay.rentalDue?'':'disabled'}>Bayar rental <span id="payRentalAmount">${rp(pay.rentalDue)}</span></button><button id="paySelectedMenuButton" onclick="paySelectedMenu(${id})" disabled>Bayar menu terpilih <span id="payMenuAmount">${rp(0)}</span></button></div>
+  <button class="pri" onclick="fin(${id})">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></button>
+ </div>
+ <div class="menu-panel"><div class="menu-add-heading"><h4>Tambah menu</h4><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`);
+ updateSelectedMenu(id)
+}
+function moveSession(id,method='Tunai'){
+ const session=sess.find(s=>s.id==id&&s.status=='open');if(!session){alert('Sesi aktif tidak ditemukan.');return}
+ const available=units.filter(u=>u.active&&u.id!=session.unit_id&&!sess.some(s=>s.unit_id==u.id&&s.status=='open'));
+ if(!available.length){alert('Tidak ada TV lain yang aktif dan tersedia.');return}
+ const source=unitOf(session.unit_id);
+ modal(`<h3>Pindah TV dari ${htmlText(source.name)}</h3><p class="m">Waktu, pesanan, dan pembayaran sesi akan tetap sama.</p><div class="grid">${available.map(u=>`<button onclick="moveSessionTo(${id},${u.id},'${method}')"><b>${htmlText(u.name)}</b><small class="m">${htmlText(u.type)} · ${rp(u.rate)}/jam</small></button>`).join('')}</div>`);
+}
+async function moveSessionTo(id,targetId,method){
+ const session=sess.find(s=>s.id==id&&s.status=='open'),target=units.find(u=>u.id==targetId&&u.active);
+ if(!session||!target){alert('Sesi atau TV tujuan sudah tidak tersedia.');await refresh();return}
+ const source=unitOf(session.unit_id);
+ if(!confirm(`Pindahkan sesi dari ${source.name} ke ${target.name}? Waktu, pesanan, dan pembayaran tidak berubah.`))return;
+ const[unitResult,sessionResult]=await Promise.all([
+  db.from('units').select('id').eq('id',targetId).eq('active',true).maybeSingle(),
+  db.from('sessions').select('id').eq('unit_id',targetId).eq('status','open').neq('id',id).limit(1)
+ ]);
+ if(unitResult.error||sessionResult.error){alert(unitResult.error?.message||sessionResult.error?.message);return}
+ if(!unitResult.data){alert('TV tujuan sudah tidak aktif.');await refresh();return}
+ if(sessionResult.data?.length){alert('TV tujuan baru saja digunakan. Pilih TV lain.');await refresh();return}
+ const{data,error}=await db.from('sessions').update({unit_id:targetId}).eq('id',id).eq('unit_id',session.unit_id).eq('status','open').select('id').maybeSingle();
+ if(error||!data){alert(error?.message||'Sesi sudah berubah dan tidak dapat dipindahkan.');await refresh();return}
+ shut();await refresh();detail(id,method)
+}
+async function stockChange(pid,delta){const{error}=delta>0?await db.rpc('return_stock',{pid,q:delta}):await db.rpc('take_stock',{pid,q:-delta});if(error){alert(error.message);return false}return true}
+async function add(sid,pid){
+ const s=sess.find(x=>x.id==sid),p=prods.find(x=>x.id==pid);if(!s||!p)return;
+ const method=$('#mt')?.value||'Tunai',items=(s.items||[]).map(i=>({...i})),item=items.find(i=>i.id==pid);
+ item?item.qty++:items.push({id:pid,name:p.name,price:p.price,qty:1,paid_amount:0});
+ if(!await stockChange(pid,-1))return;
+ const{data,error}=await db.from('sessions').update({items}).eq('id',sid).eq('status','open').select('id').maybeSingle();
+ if(error||!data){await stockChange(pid,1);alert(error?.message||'Sesi sudah ditutup; menu tidak ditambahkan.');return}
+ await refresh();detail(sid,method)
+}
+async function changeItem(sid,pid,delta){
+ const s=sess.find(x=>x.id==sid),item=s?.items?.find(i=>i.id==pid);if(!s||!item)return;
+ const method=$('#mt')?.value||'Tunai',items=s.items.map(i=>({...i})),target=items.find(i=>i.id==pid);
+ if(delta<0&&menu(s)-target.price<Number(s.menu_paid||0)){alert('Menu yang sudah dibayar tidak bisa dikurangi.');return}
+ target.qty+=delta;if(target.qty<=0)items.splice(items.indexOf(target),1);else target.paid_amount=Math.min(target.price*target.qty,Number(target.paid_amount||0));
+ if(!await stockChange(pid,-delta))return;
+ const{data,error}=await db.from('sessions').update({items}).eq('id',sid).eq('status','open').select('id').maybeSingle();
+ if(error||!data){await stockChange(pid,delta);alert(error?.message||'Sesi sudah ditutup; pesanan tidak diubah.');return}
+ await refresh();detail(sid,method)
+}
+async function removeItem(sid,pid){
+ const s=sess.find(x=>x.id==sid),item=s?.items?.find(i=>i.id==pid);if(!s||!item)return;
+ if(menu(s)-item.price*item.qty<Number(s.menu_paid||0)){alert('Menu yang sudah dibayar tidak bisa dihapus.');return}
+ if(confirm(`Hapus ${item.name} dari pesanan?`))await changeItem(sid,pid,-item.qty)
+}
+function updateSelectedMenu(id){
+ const s=sess.find(x=>x.id==id),button=$('#paySelectedMenuButton');if(!s||!button)return;
+ const selected=new Set([...document.querySelectorAll('#md .menu-pay-select:checked')].map(x=>Number(x.value))),lines=menuLinePayments(s).lines;
+ const amount=lines.reduce((sum,line)=>sum+(selected.has(line.id)?line.due:0),0);
+ $('#payMenuAmount').textContent=rp(amount);button.disabled=!selected.size||amount<=0;
+}
+async function payRental(id){
+ const s=sess.find(x=>x.id==id);if(!s)return;
+ const pay=paymentState(s),amount=pay.rentalDue;
+ if(amount<=0){alert('Tidak ada sisa tagihan untuk dibayar.');return}
+ const method=$('#mt').value;
+ const update={rental_paid:Number(s.rental_paid||0)+amount,paid:Number(s.paid||0)+amount,method};
+ const{data,error}=await db.from('sessions').update(update).eq('id',id).eq('status','open').select('id').maybeSingle();
+ if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran tidak dicatat.');return}
+ await refresh();detail(id,method)
+}
+async function paySelectedMenu(id){
+ const s=sess.find(x=>x.id==id);if(!s)return;
+ const selected=new Set([...document.querySelectorAll('#md .menu-pay-select:checked')].map(x=>Number(x.value))),lines=menuLinePayments(s).lines;
+ const amount=lines.reduce((sum,line)=>sum+(selected.has(line.id)?line.due:0),0);
+ if(!selected.size||amount<=0){alert('Pilih menu yang masih memiliki sisa pembayaran.');return}
+ const items=s.items.map((item,index)=>{const line=lines[index];return selected.has(line.id)?{...item,paid_amount:line.paid+line.due}:item});
+ const method=$('#mt').value,update={items,menu_paid:Number(s.menu_paid||0)+amount,paid:Number(s.paid||0)+amount,method};
+ const{data,error}=await db.from('sessions').update(update).eq('id',id).eq('status','open').select('id').maybeSingle();
+ if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran menu tidak dicatat.');return}
+ await refresh();detail(id,method)
+}
+function editTime(id){
+ const s=sess.find(x=>x.id==id);if(!s)return;
+ const elapsed=elapsedSeconds(s),choices=[30,60,90,120,180];
+ modal(`<h3>Ubah waktu bermain</h3><p class="m">${timerLabel(s)}: ${timer(s)}</p><p>Waktu berjalan: ${clock(elapsed)}. Pilih total durasi sejak mulai:</p>
+ <div class="grid">${choices.map(m=>`<button onclick="applyDuration(${id},${m})" ${m*60<=elapsed?'disabled':''}>${durationName(m)}</button>`).join('')}</div>
+ ${s.planned_min?`<button class="pri" onclick="changeToLoss(${id})">Ubah ke LOSS</button>`:'<p class="m">Pilih durasi untuk mengubah sesi LOSS.</p>'}`);
+}
+async function applyDuration(id,minutes){
+ const s=sess.find(x=>x.id==id);if(!s)return;
+ if(minutes*60<=elapsedSeconds(s)){alert('Durasi harus lebih lama daripada waktu yang sudah berjalan.');return}
+ const newFee=Math.round(unitOf(s.unit_id).rate*minutes/60);
+ if(newFee<Number(s.rental_paid||0)){alert('Durasi baru lebih rendah daripada rental yang sudah dibayar.');return}
+ const{data,error}=await db.from('sessions').update({planned_min:minutes,planned_end_at:null}).eq('id',id).eq('status','open').select('id').maybeSingle();
+ if(error||!data){alert(error?.message||'Sesi sudah ditutup; waktu tidak diubah.');return}shut();await refresh();detail(id)
+}
+async function changeToLoss(id){
+ const s=sess.find(x=>x.id==id);if(!s)return;
+ const lossFee=fee({...s,planned_min:null,planned_end_at:null}),credit=Math.max(0,Number(s.rental_paid||0)-lossFee);
+ if(credit&&!confirm(`Waktu tetap dihitung sejak sesi dimulai. Sisa pembayaran rental ${rp(credit)} akan menjadi kredit dan dipakai mengurangi biaya LOSS berikutnya. Lanjutkan?`))return;
+ const{data,error}=await db.from('sessions').update({planned_min:null,planned_end_at:null}).eq('id',id).eq('status','open').select('id').maybeSingle();
+ if(error||!data){alert(error?.message||'Sesi sudah ditutup; mode tidak diubah.');return}shut();await refresh();detail(id)
+}
+async function fin(id){
+ const s=sess.find(x=>x.id==id);if(!s)return;
+ const endedAt=new Date().toISOString(),closed={...s,ended_at:endedAt},settlement=paymentState(closed),rental=settlement.rental,menuTotal=settlement.menuTotal,total=rental+menuTotal;
+ if(settlement.credit>0&&!confirm(`Sisa tagihan ${rp(settlement.due)} dan kredit/kelebihan bayar ${rp(settlement.credit)}. Bayar sisa tagihan dan kembalikan kredit sebelum menutup sesi?`))return;
+ const items=(s.items||[]).map(i=>({...i,paid_amount:i.price*i.qty}));
+ const{data,error}=await db.from('sessions').update({status:'done',ended_at:endedAt,rental_fee:rental,paid:total,rental_paid:rental,menu_paid:menuTotal,items,method:$('#mt').value}).eq('id',id).eq('status','open').select('id').maybeSingle();
+ if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran akhir tidak dicatat.');return}shut();refresh()
+}
+
+const kasirView=()=>{
+ const cards=units.filter(u=>u.active).map(u=>({unit:u,session:sess.find(x=>x.unit_id==u.id&&x.status=='open')})).sort((a,b)=>{
+  const rank=x=>x.session?(x.session.planned_min?0:1):2,rankDiff=rank(a)-rank(b);
+  if(rankDiff)return rankDiff;
+  if(a.session?.planned_min)return remainingSeconds(a.session)-remainingSeconds(b.session);
+  return a.unit.name.localeCompare(b.unit.name,'id');
+ });
+ return `<div class="grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
+  return `<div class="card unit ${s?'busy':''} ${urgency}" onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}">${timeStatus(s)}</span><div class="total-panel"><span><small>Total tagihan</small><strong>${rp(fee(s)+menu(s))}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`}).join('')}</div>`;
+};
+
+// ---- Mulai halaman: role = 'owner' | 'employee' ----
+async function boot(role,tabs,first){
+ const{data:{session}}=await db.auth.getSession();
+ if(!session)return location.replace('index.html');
+ me=(await db.from('profiles').select().eq('id',session.user.id).single()).data;
+ if(!me||me.role!=role)return location.replace('index.html');
+ shiftStorageKey=`threegame-shift-${session.user.id}`;
+ if(role=='employee'){
+  const{data:shift,error:shiftError}=await db.from('staff_shifts').select().eq('staff_id',me.id).is('ended_at',null).maybeSingle();
+  if(shiftError){alert(`Gagal membaca shift aktif: ${shiftError.message}. Pastikan migrasi shift sudah dijalankan di Supabase.`);return}
+  activeShift=shift;
+  if(activeShift){guardName=activeShift.guard_name;shiftName=activeShift.shift_name}
+  else{
+   const legacyGuard=localStorage.getItem(`${shiftStorageKey}-guard`),legacyShift=localStorage.getItem(`${shiftStorageKey}-name`);
+   guardName=legacyGuard||me.name||'';shiftName=legacyShift||'';
+  }
+ }
+ TABS=tabs;tab=first;await refresh();
+ if(role=='employee'&&tab=='kasir'&&!activeShift){
+  if(guardName&&shiftName)await saveLegacyShift();
+  else editShift()
+ }
+ setInterval(()=>{
+  if(tab!='kasir')return;
+  render();
+  const live=$('[data-live-session]');
+  if(!live)return;
+  const s=sess.find(x=>x.id==live.dataset.liveSession);
+  if(!s)return;
+  const pay=paymentState(s);
+  $('#detailTimer').textContent=timer(s);
+  $('#detailRental').textContent=rp(pay.rental);
+  $('#detailMenu').textContent=rp(pay.menuTotal);
+  $('#detailPaid').textContent=rp(pay.rentalPaid+pay.menuPaid);
+  $('#detailCredit').textContent=rp(pay.credit);
+  $('#detailCreditRow').hidden=!pay.credit;
+  $('#detailDue').textContent=rp(pay.due);
+  $('#payRentalAmount').textContent=rp(pay.rentalDue);
+  $('#payBalance').textContent=rp(pay.due);
+  $('#payRentalAmount').parentElement.disabled=!pay.rentalDue;
+  updateSelectedMenu(s.id);
+ },1000);
+ db.channel('rt').on('postgres_changes',{event:'*',schema:'public',table:'sessions'},refresh).subscribe();
+}
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');

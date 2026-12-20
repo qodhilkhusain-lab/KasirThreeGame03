@@ -1,0 +1,36 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Three Game Login</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0b1220">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/three-game-192.png"><link rel="apple-touch-icon" href="icons/three-game-192.png"><link rel="stylesheet" href="css/style.css"></head><body>
+<main><div class="card login"><img class="login-logo" src="assets/three-game-logo.png" alt="Three Game Rental PS"><h2>Masuk</h2><p class="m">Masuk untuk melanjutkan</p>
+<input id="e" placeholder="Email"><input id="p" type="password" placeholder="Password">
+<button class="pri" onclick="signin()">Masuk</button><p id="er" class="m"></p></div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="js/config.js"></script>
+<script>
+const db=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true}}),$=s=>document.querySelector(s);
+
+async function route(){
+  const{data:{session},error:sessionError}=await db.auth.getSession();
+  if(sessionError){$('#er').textContent='Gagal memeriksa sesi: '+sessionError.message;return}
+  if(!session)return;
+  const{data:profile,error}=await db.from('profiles').select('role').eq('id',session.user.id).maybeSingle();
+  if(error){$('#er').textContent='Gagal membaca role akun: '+error.message;return}
+  if(!profile){$('#er').textContent='Profil akun tidak ditemukan di tabel profiles. Pastikan ID profil sama dengan UID akun di Authentication > Users.';return}
+  const page={owner:'owner.html',employee:'karyawan.html'}[profile.role];
+  if(!page){$('#er').textContent=`Role "${profile.role}" tidak dikenal. Isi role harus "owner" atau "employee".`;return}
+  location.replace(page);
+}
+
+async function signin(){
+  $('#er').textContent='';
+  const{error}=await db.auth.signInWithPassword({email:$('#e').value.trim(),password:$('#p').value});
+  if(error)$('#er').textContent=error.message;
+  else await route();
+}
+
+document.addEventListener('keydown',e=>{if(e.key==='Enter')signin()});
+
+if(new URLSearchParams(location.search).has('logout')) db.auth.signOut();
+else route();
+</script></body></html>
