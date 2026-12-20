@@ -191,7 +191,7 @@ async function flushMenuQueue(sid,queue){
   if(failure){
    queue.failed=true;queue.actions.length=0;
    pendingSessionItems.delete(sid);queue.productIds.forEach(pid=>pendingProductStocks.delete(pid));
-   try{await refresh()}catch(error){failure+=` Gagal memuat ulang data: ${describeError(error)}`}
+   try{await load();updateSessionCard(sid);updateSessionCards();updateUsageSummary()}catch(error){failure+=` Gagal memuat ulang data: ${describeError(error)}`}
    if(Number($('#md [data-live-session]')?.dataset.liveSession)==sid){
     if(sess.some(s=>s.id==sid&&s.status=='open'))detail(sid,queue.method,false);
     else shut()
@@ -222,8 +222,69 @@ function optimisticMenuChange(sid,pid,delta,items,method){
  if(!queue.running)void flushMenuQueue(sid,queue)
 }
 function updateSessionCard(sid){
- const s=sess.find(x=>x.id==sid),amount=document.querySelector(`.unit[data-session-id="${sid}"] .total-panel strong`);
- if(s&&amount)amount.textContent=rp(paymentState(s).due)
+ const card=document.querySelector(`.unit[data-session-id="${sid}"]`),monitor=document.querySelector(`.monitor-card[data-session-id="${sid}"]`);
+ const unitId=card?.dataset.unitId||monitor?.dataset.unitId,unit=units.find(u=>u.id==unitId);if(!unit)return;
+ const session=sess.find(s=>s.unit_id==unit.id&&s.status=='open');
+ if(card){
+  if(!unit.active)card.remove();
+  else if(session?.id==sid){
+   const amount=card.querySelector('.total-panel strong');
+   if(amount)amount.textContent=rp(paymentState(session).due)
+  }else card.outerHTML=unitCardHtml(unit,session)
+ }
+ if(monitor){
+  if(!unit.active)monitor.remove();
+  else if(session)updateOwnerMonitorCard(monitor,session);
+  else{
+   monitor.classList.remove('monitor-active','time-warning','time-critical','time-expired');monitor.classList.add('monitor-free');monitor.removeAttribute('data-session-id');
+   monitor.querySelector('.monitor-indicator')?.classList.remove('in-use');
+   const state=monitor.querySelector('.monitor-state');if(state)state.textContent='Tersedia';
+   monitor.querySelector('.monitor-reading')?.remove();monitor.querySelector('[data-session-status]')?.remove();
+   if(!monitor.querySelector('.monitor-hint')){const hint=document.createElement('p');hint.className='m monitor-hint';hint.textContent='Belum ada sesi aktif';monitor.append(hint)}
+  }
+ }
+ updateUsageSummary()
+}
+function updateOwnerMonitorCard(card,session){
+ const urgency=timeUrgency(session);
+ card.dataset.sessionId=session.id;card.classList.remove('monitor-free');card.classList.add('monitor-active');setUrgencyClass(card,urgency);
+ card.querySelector('.monitor-indicator')?.classList.add('in-use');
+ const state=card.querySelector('.monitor-state');if(state)state.textContent='Sedang digunakan';
+ card.querySelector('.monitor-hint')?.remove();
+ let reading=card.querySelector('.monitor-reading');
+ if(!reading){reading=document.createElement('div');reading.className='monitor-reading';reading.innerHTML='<small></small><strong></strong>';card.append(reading)}
+ reading.querySelector('small').textContent=session.planned_min?'SISA WAKTU':'WAKTU BERJALAN';
+ reading.querySelector('strong').textContent=timer(session);
+ let status=card.querySelector('[data-session-status]');
+ if(!status){status=document.createElement('span');status.className='tag';status.dataset.sessionStatus='';card.append(status)}
+ setUrgencyClass(status,urgency);status.textContent=timeStatus(session)
+}
+function updateUsageSummary(){
+ const values=document.querySelectorAll('.monitor-summary b');
+ if(values.length<2)return;
+ const active=units.filter(u=>u.active),occupied=active.filter(u=>sess.some(s=>s.unit_id==u.id&&s.status=='open')).length;
+ values[0].textContent=occupied;values[1].textContent=active.length-occupied
+}
+function setUrgencyClass(element,urgency){
+ element.classList.remove('time-warning','time-critical','time-expired');
+ if(urgency)element.classList.add(urgency)
+}
+function updateSessionCards(){
+ sess.filter(s=>s.status=='open').forEach(s=>{
+  const urgency=timeUrgency(s),unitCard=document.querySelector(`.unit[data-session-id="${s.id}"]`),monitorCard=document.querySelector(`.monitor-card[data-session-id="${s.id}"]`);
+  if(unitCard){
+   setUrgencyClass(unitCard,urgency);
+   const status=unitCard.querySelector('[data-session-status]'),amount=unitCard.querySelector('.total-panel strong');
+   if(status){setUrgencyClass(status,urgency);status.textContent=timeStatus(s)}
+   if(amount)amount.textContent=rp(paymentState(s).due)
+  }
+  if(monitorCard){
+   setUrgencyClass(monitorCard,urgency);
+   const status=monitorCard.querySelector('[data-session-status]'),reading=monitorCard.querySelector('.monitor-reading strong');
+   if(status){setUrgencyClass(status,urgency);status.textContent=timeStatus(s)}
+   if(reading)reading.textContent=timer(s)
+  }
+ })
 }
 function add(sid,pid){
  const s=sess.find(x=>x.id==sid),p=prods.find(x=>x.id==pid);if(!s||!p||menuWriteQueues.get(sid)?.failed)return;
@@ -314,8 +375,11 @@ const kasirView=()=>{
   return a.unit.name.localeCompare(b.unit.name,'id');
  });
  return `<section class="monitor-header"><div><span class="eyebrow">STATUS KASIR</span><h2>Status penggunaan TV</h2><p class="m">Lihat unit yang sedang digunakan dan sisa waktunya.</p></div><div class="monitor-summary"><span><b>${occupied}</b><small>Dipakai</small></span><i></i><span><b>${active.length-occupied}</b><small>Tersedia</small></span></div></section>
- <div class="grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
-  return `<div class="card unit ${s?'busy':''} ${urgency}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}">${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`}).join('')}</div>`;
+ <div class="grid">${cards.map(({unit:u,session:s})=>unitCardHtml(u,s)).join('')}</div>`;
+};
+const unitCardHtml=(u,s)=>{
+ const urgency=s?timeUrgency(s):'';
+ return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`
 };
 
 // ---- Mulai halaman: role = 'owner' | 'employee' ----
@@ -342,7 +406,7 @@ async function boot(role,tabs,first){
  }
  setInterval(()=>{
   if(tab!='kasir')return;
-  render();
+  updateSessionCards();
   const live=$('[data-live-session]');
   if(!live)return;
   const s=sess.find(x=>x.id==live.dataset.liveSession);
