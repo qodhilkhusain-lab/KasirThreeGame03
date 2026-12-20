@@ -3,6 +3,7 @@ const db=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRe
 const $=s=>document.querySelector(s),rp=n=>'Rp '+Math.round(n||0).toLocaleString('id-ID');
 const htmlText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let me,units=[],prods=[],sess=[],exps=[],tab,TABS=[],per='hari',guardName='',shiftName='',shiftStorageKey='',activeShift=null,featureTransition=false;
+const pendingSessionItems=new Map(),pendingProductStocks=new Map(),menuWriteQueues=new Map();
 
 const unitOf=id=>units.find(u=>u.id==id)||{rate:0,name:'?'};
 const elapsedSeconds=s=>Math.max(0,Math.floor((new Date(s.ended_at||Date.now())-new Date(s.started_at))/1000));
@@ -37,8 +38,10 @@ async function load(){
   db.from('sessions').select().order('started_at',{ascending:false}).limit(1000),
   db.from('expenses').select('*, author:profiles(name,role)').order('date',{ascending:false})]);
  [units,prods,sess,exps]=r.map(x=>x.data||[]);
+ prods.forEach(p=>{if(pendingProductStocks.has(p.id))p.stock=pendingProductStocks.get(p.id)});
+ sess.forEach(s=>{if(pendingSessionItems.has(s.id))s.items=pendingSessionItems.get(s.id)});
 }
-const modal=h=>{$('#md').innerHTML=`<div class="ov" onclick="if(event.target==this)shut()"><div class="sheet">${h}</div></div>`};
+const modal=(h,animate=true)=>{$('#md').innerHTML=`<div class="ov${animate?'':' instant'}" onclick="if(event.target==this)shut()"><div class="sheet">${h}</div></div>`};
 const shut=()=>$('#md').innerHTML='';
 const go=t=>{featureTransition=t!=tab;tab=t;render();featureTransition=false;if(me.role=='employee'&&t=='kasir'&&!activeShift)editShift()};
 const refresh=async()=>{await load();render()};
@@ -96,7 +99,7 @@ async function finishShift(){
 function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[...plannedDurations,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
 async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga dan shift sebelum mulai.');editShift();return}const{error}=await db.from('sessions').insert({unit_id:id,staff_name:guardName,shift_name:shiftName,planned_min:m||null});if(error){alert(error.message);return}shut();refresh()}
 
-function detail(id,method='Tunai'){const s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Makanan','Minuman','Snack'];
+function detail(id,method='Tunai',animate=true){const s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Makanan','Minuman','Snack'];
  const cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
  const menuItems=prods.filter(p=>p.active&&p.stock!==0);
  const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>`<button class="menu-product" onclick="add(${id},${p.id})"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-add-mark" aria-hidden="true">+</span></button>`).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
@@ -113,7 +116,7 @@ function detail(id,method='Tunai'){const s=sess.find(x=>x.id==id),pay=paymentSta
   <div class="payment-buttons"><button onclick="payRental(${id})" ${pay.rentalDue?'':'disabled'}>Bayar rental <span id="payRentalAmount">${rp(pay.rentalDue)}</span></button><button id="paySelectedMenuButton" onclick="paySelectedMenu(${id})" disabled>Bayar menu terpilih <span id="payMenuAmount">${rp(0)}</span></button></div>
   <button class="pri" onclick="fin(${id})">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></button>
  </div>
- <div class="menu-panel"><div class="menu-add-heading"><h4>Tambah menu</h4><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`);
+ <div class="menu-panel"><div class="menu-add-heading"><h4>Tambah menu</h4><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`,animate);
  updateSelectedMenu(id)
 }
 function moveSession(id,method='Tunai'){
@@ -139,25 +142,76 @@ async function moveSessionTo(id,targetId,method){
  if(error||!data){alert(error?.message||'Sesi sudah berubah dan tidak dapat dipindahkan.');await refresh();return}
  shut();await refresh();detail(id,method)
 }
-async function stockChange(pid,delta){const{error}=delta>0?await db.rpc('return_stock',{pid,q:delta}):await db.rpc('take_stock',{pid,q:-delta});if(error){alert(error.message);return false}return true}
-async function add(sid,pid){
- const s=sess.find(x=>x.id==sid),p=prods.find(x=>x.id==pid);if(!s||!p)return;
+async function stockChange(pid,delta){const{error}=delta>0?await db.rpc('return_stock',{pid,q:delta}):await db.rpc('take_stock',{pid,q:-delta});return error?.message||''}
+const describeError=error=>error instanceof Error?error.message:String(error);
+async function rollbackMenuStock(pid,delta,message){
+ let rollbackError='';
+ try{rollbackError=await stockChange(pid,-delta)}catch(error){rollbackError=describeError(error)}
+ return `${message}${rollbackError?` Stok gagal dipulihkan: ${rollbackError}.`:''}`;
+}
+async function persistMenuAction(sid,{pid,delta,items}){
+ let stockError='';
+ try{stockError=await stockChange(pid,delta)}catch(error){return `Gagal mengubah stok: ${describeError(error)}`}
+ if(stockError)return `Gagal mengubah stok: ${stockError}`;
+ let result;
+ try{result=await db.from('sessions').update({items}).eq('id',sid).eq('status','open').select('id').maybeSingle()}
+ catch(error){return rollbackMenuStock(pid,delta,`Gagal menyimpan pesanan: ${describeError(error)}`)}
+ if(result.error||!result.data)return rollbackMenuStock(pid,delta,result.error?.message||'Sesi sudah ditutup; pesanan tidak disimpan.');
+ return '';
+}
+async function flushMenuQueue(sid,queue){
+ queue.running=true;
+ while(true){
+  let failure='';
+  while(queue.actions.length&&!failure)failure=await persistMenuAction(sid,queue.actions.shift());
+  if(failure){
+   queue.failed=true;queue.actions.length=0;
+   pendingSessionItems.delete(sid);queue.productIds.forEach(pid=>pendingProductStocks.delete(pid));
+   try{await refresh()}catch(error){failure+=` Gagal memuat ulang data: ${describeError(error)}`}
+   if(Number($('#md [data-live-session]')?.dataset.liveSession)==sid){
+    if(sess.some(s=>s.id==sid&&s.status=='open'))detail(sid,queue.method,false);
+    else shut()
+   }
+   menuWriteQueues.delete(sid);alert(`Pesanan tidak tersimpan: ${failure}`);return
+  }
+  try{await refresh()}catch(error){
+   if(queue.actions.length)continue;
+   queue.running=false;menuWriteQueues.delete(sid);
+   pendingSessionItems.delete(sid);queue.productIds.forEach(pid=>pendingProductStocks.delete(pid));
+   alert(`Pesanan tersimpan, tetapi data layar gagal diperbarui: ${describeError(error)}`);return
+  }
+  if(queue.actions.length)continue;
+  queue.running=false;menuWriteQueues.delete(sid);
+  pendingSessionItems.delete(sid);queue.productIds.forEach(pid=>pendingProductStocks.delete(pid));
+  return
+ }
+}
+function optimisticMenuChange(sid,pid,delta,items,method){
+ const s=sess.find(x=>x.id==sid),p=prods.find(x=>x.id==pid);
+ if(!s||!p||menuWriteQueues.get(sid)?.failed)return;
+ s.items=items;pendingSessionItems.set(sid,items.map(item=>({...item})));
+ if(p.stock!=null){p.stock+=delta;pendingProductStocks.set(pid,p.stock)}
+ render();detail(sid,method,false);
+ let queue=menuWriteQueues.get(sid);
+ if(!queue){queue={actions:[],productIds:new Set(),running:false,failed:false,method};menuWriteQueues.set(sid,queue)}
+ queue.actions.push({pid,delta,items:items.map(item=>({...item}))});queue.productIds.add(pid);
+ if(!queue.running)void flushMenuQueue(sid,queue)
+}
+function add(sid,pid){
+ const s=sess.find(x=>x.id==sid),p=prods.find(x=>x.id==pid);if(!s||!p||menuWriteQueues.get(sid)?.failed)return;
+ if(p.stock!=null&&p.stock<=0){alert('Stok menu habis.');return}
  const method=$('#mt')?.value||'Tunai',items=(s.items||[]).map(i=>({...i})),item=items.find(i=>i.id==pid);
  item?item.qty++:items.push({id:pid,name:p.name,price:p.price,qty:1,paid_amount:0});
- if(!await stockChange(pid,-1))return;
- const{data,error}=await db.from('sessions').update({items}).eq('id',sid).eq('status','open').select('id').maybeSingle();
- if(error||!data){await stockChange(pid,1);alert(error?.message||'Sesi sudah ditutup; menu tidak ditambahkan.');return}
- await refresh();detail(sid,method)
+ optimisticMenuChange(sid,pid,-1,items,method)
 }
-async function changeItem(sid,pid,delta){
- const s=sess.find(x=>x.id==sid),item=s?.items?.find(i=>i.id==pid);if(!s||!item)return;
+function changeItem(sid,pid,delta){
+ const s=sess.find(x=>x.id==sid),item=s?.items?.find(i=>i.id==pid);if(!s||!item||menuWriteQueues.get(sid)?.failed)return;
+ const p=prods.find(x=>x.id==pid);if(!p)return;
+ if(delta>0&&p.stock!=null&&p.stock<delta){alert('Stok menu tidak cukup.');return}
  const method=$('#mt')?.value||'Tunai',items=s.items.map(i=>({...i})),target=items.find(i=>i.id==pid);
  if(delta<0&&menu(s)-target.price<Number(s.menu_paid||0)){alert('Menu yang sudah dibayar tidak bisa dikurangi.');return}
  target.qty+=delta;if(target.qty<=0)items.splice(items.indexOf(target),1);else target.paid_amount=Math.min(target.price*target.qty,Number(target.paid_amount||0));
- if(!await stockChange(pid,-delta))return;
- const{data,error}=await db.from('sessions').update({items}).eq('id',sid).eq('status','open').select('id').maybeSingle();
- if(error||!data){await stockChange(pid,delta);alert(error?.message||'Sesi sudah ditutup; pesanan tidak diubah.');return}
- await refresh();detail(sid,method)
+ optimisticMenuChange(sid,pid,-delta,items,method)
 }
 async function removeItem(sid,pid){
  const s=sess.find(x=>x.id==sid),item=s?.items?.find(i=>i.id==pid);if(!s||!item)return;
@@ -223,14 +277,17 @@ async function fin(id){
 }
 
 const kasirView=()=>{
- const cards=units.filter(u=>u.active).map(u=>({unit:u,session:sess.find(x=>x.unit_id==u.id&&x.status=='open')})).sort((a,b)=>{
+ const active=units.filter(u=>u.active).sort((a,b)=>a.name.localeCompare(b.name,'id'));
+ const occupied=active.filter(u=>sess.some(s=>s.unit_id==u.id&&s.status=='open')).length;
+ const cards=active.map(u=>({unit:u,session:sess.find(x=>x.unit_id==u.id&&x.status=='open')})).sort((a,b)=>{
   const rank=x=>x.session?(x.session.planned_min?0:1):2,rankDiff=rank(a)-rank(b);
   if(rankDiff)return rankDiff;
   if(a.session?.planned_min)return remainingSeconds(a.session)-remainingSeconds(b.session);
   return a.unit.name.localeCompare(b.unit.name,'id');
  });
- return `<div class="grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
-  return `<div class="card unit ${s?'busy':''} ${urgency}" onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}">${timeStatus(s)}</span><div class="total-panel"><span><small>Total tagihan</small><strong>${rp(fee(s)+menu(s))}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`}).join('')}</div>`;
+ return `<section class="monitor-header"><div><span class="eyebrow">STATUS KASIR</span><h2>Status penggunaan TV</h2><p class="m">Lihat unit yang sedang digunakan dan sisa waktunya.</p></div><div class="monitor-summary"><span><b>${occupied}</b><small>Dipakai</small></span><i></i><span><b>${active.length-occupied}</b><small>Tersedia</small></span></div></section>
+ <div class="grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
+  return `<div class="card unit ${s?'busy':''} ${urgency}" onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}">${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`}).join('')}</div>`;
 };
 
 // ---- Mulai halaman: role = 'owner' | 'employee' ----
