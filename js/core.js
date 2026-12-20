@@ -4,6 +4,7 @@ const $=s=>document.querySelector(s),rp=n=>'Rp '+Math.round(n||0).toLocaleString
 const htmlText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let me,units=[],prods=[],sess=[],exps=[],tab,TABS=[],per='hari',guardName='',shiftName='',shiftStorageKey='',activeShift=null,featureTransition=false;
 const pendingSessionItems=new Map(),pendingProductStocks=new Map(),menuWriteQueues=new Map();
+const pendingMenuEvents=new Map(),pendingMenuEventTimers=new Map();
 
 const unitOf=id=>units.find(u=>u.id==id)||{rate:0,name:'?'};
 const elapsedSeconds=s=>Math.max(0,Math.floor((new Date(s.ended_at||Date.now())-new Date(s.started_at))/1000));
@@ -21,6 +22,27 @@ const menu=s=>(s.items||[]).reduce((a,i)=>a+i.price*i.qty,0);
 const menuLinePayments=s=>{const items=s.items||[],explicit=items.reduce((a,i)=>a+Math.min(i.price*i.qty,Math.max(0,Number(i.paid_amount||0))),0);let credit=Math.max(0,Number(s.menu_paid||0)-explicit);const lines=items.map(i=>{const total=i.price*i.qty,paid=Math.min(total,Math.max(0,Number(i.paid_amount||0))),used=Math.min(total-paid,credit);credit-=used;return{id:i.id,paid:paid+used,due:total-paid-used}});return{lines,credit}};
 const tot=s=>(s.status=='done'?s.rental_fee:fee(s))+menu(s);
 const paymentState=s=>{const rental=fee(s),menuTotal=menu(s),rentalPaid=Number(s.rental_paid||0),menuPaid=Number(s.menu_paid||0),rentalCredit=Math.max(0,rentalPaid-rental),lines=menuLinePayments(s),menuDue=lines.lines.reduce((a,i)=>a+i.due,0);return{rental,menuTotal,rentalPaid,menuPaid,rentalDue:Math.max(0,rental-rentalPaid),menuDue,credit:rentalCredit+lines.credit,due:Math.max(0,rental-rentalPaid)+menuDue}};
+const sessionEventKey=s=>JSON.stringify([s.id,s.unit_id,s.status,s.started_at,s.ended_at,s.planned_min,s.planned_end_at,s.rental_fee,s.rental_paid,s.menu_paid,s.paid,s.method,s.staff_name,s.shift_name,(s.items||[]).map(i=>[i.id,i.name,Number(i.price)||0,Number(i.qty)||0,Number(i.paid_amount)||0])]);
+function trackMenuEvent(s){
+ const key=sessionEventKey(s),events=pendingMenuEvents.get(s.id)||new Map();
+ events.set(key,(events.get(key)||0)+1);pendingMenuEvents.set(s.id,events);
+ clearTimeout(pendingMenuEventTimers.get(s.id));
+ pendingMenuEventTimers.set(s.id,setTimeout(()=>{pendingMenuEvents.delete(s.id);pendingMenuEventTimers.delete(s.id)},5000));
+ return key
+}
+function untrackMenuEvent(id,key){
+ const events=pendingMenuEvents.get(id),count=events?.get(key)||0;
+ if(count<=1)events?.delete(key);else events.set(key,count-1);
+ if(events&&!events.size){pendingMenuEvents.delete(id);clearTimeout(pendingMenuEventTimers.get(id));pendingMenuEventTimers.delete(id)}
+}
+function handleSessionChange(payload){
+ const row=payload.new||payload.old;
+ if(payload.eventType=='UPDATE'&&row){
+  const events=pendingMenuEvents.get(row.id),key=sessionEventKey(row),count=events?.get(key)||0;
+  if(count){untrackMenuEvent(row.id,key);return}
+ }
+ refresh()
+}
 const inP=(d,p)=>{d=new Date(d);const n=new Date();return p=='hari'?d.toDateString()==n.toDateString():p=='minggu'?n-d<6048e5:d.getMonth()==n.getMonth()&&d.getFullYear()==n.getFullYear()};
 const dateKey=d=>{if(typeof d=='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d))return d;d=new Date(d);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 const transactionDetails=s=>{
@@ -153,10 +175,12 @@ async function persistMenuAction(sid,{pid,delta,items}){
  let stockError='';
  try{stockError=await stockChange(pid,delta)}catch(error){return `Gagal mengubah stok: ${describeError(error)}`}
  if(stockError)return `Gagal mengubah stok: ${stockError}`;
+ const session=sess.find(s=>s.id==sid);if(!session)return rollbackMenuStock(pid,delta,'Sesi tidak ditemukan; pesanan tidak disimpan.');
+ const eventKey=trackMenuEvent({...session,items});
  let result;
  try{result=await db.from('sessions').update({items}).eq('id',sid).eq('status','open').select('id').maybeSingle()}
- catch(error){return rollbackMenuStock(pid,delta,`Gagal menyimpan pesanan: ${describeError(error)}`)}
- if(result.error||!result.data)return rollbackMenuStock(pid,delta,result.error?.message||'Sesi sudah ditutup; pesanan tidak disimpan.');
+ catch(error){untrackMenuEvent(sid,eventKey);return rollbackMenuStock(pid,delta,`Gagal menyimpan pesanan: ${describeError(error)}`)}
+ if(result.error||!result.data){untrackMenuEvent(sid,eventKey);return rollbackMenuStock(pid,delta,result.error?.message||'Sesi sudah ditutup; pesanan tidak disimpan.')}
  return '';
 }
 async function flushMenuQueue(sid,queue){
@@ -174,7 +198,7 @@ async function flushMenuQueue(sid,queue){
    }
    menuWriteQueues.delete(sid);alert(`Pesanan tidak tersimpan: ${failure}`);return
   }
-  try{await refresh()}catch(error){
+  try{await load()}catch(error){
    if(queue.actions.length)continue;
    queue.running=false;menuWriteQueues.delete(sid);
    pendingSessionItems.delete(sid);queue.productIds.forEach(pid=>pendingProductStocks.delete(pid));
@@ -191,11 +215,15 @@ function optimisticMenuChange(sid,pid,delta,items,method){
  if(!s||!p||menuWriteQueues.get(sid)?.failed)return;
  s.items=items;pendingSessionItems.set(sid,items.map(item=>({...item})));
  if(p.stock!=null){p.stock+=delta;pendingProductStocks.set(pid,p.stock)}
- render();detail(sid,method,false);
+ updateSessionCard(sid);detail(sid,method,false);
  let queue=menuWriteQueues.get(sid);
  if(!queue){queue={actions:[],productIds:new Set(),running:false,failed:false,method};menuWriteQueues.set(sid,queue)}
  queue.actions.push({pid,delta,items:items.map(item=>({...item}))});queue.productIds.add(pid);
  if(!queue.running)void flushMenuQueue(sid,queue)
+}
+function updateSessionCard(sid){
+ const s=sess.find(x=>x.id==sid),amount=document.querySelector(`.unit[data-session-id="${sid}"] .total-panel strong`);
+ if(s&&amount)amount.textContent=rp(paymentState(s).due)
 }
 function add(sid,pid){
  const s=sess.find(x=>x.id==sid),p=prods.find(x=>x.id==pid);if(!s||!p||menuWriteQueues.get(sid)?.failed)return;
@@ -287,7 +315,7 @@ const kasirView=()=>{
  });
  return `<section class="monitor-header"><div><span class="eyebrow">STATUS KASIR</span><h2>Status penggunaan TV</h2><p class="m">Lihat unit yang sedang digunakan dan sisa waktunya.</p></div><div class="monitor-summary"><span><b>${occupied}</b><small>Dipakai</small></span><i></i><span><b>${active.length-occupied}</b><small>Tersedia</small></span></div></section>
  <div class="grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
-  return `<div class="card unit ${s?'busy':''} ${urgency}" onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}">${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`}).join('')}</div>`;
+  return `<div class="card unit ${s?'busy':''} ${urgency}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<span class="tag ${urgency}">${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>`:'<span class="tag ok">Tersedia</span>'}</div>`}).join('')}</div>`;
 };
 
 // ---- Mulai halaman: role = 'owner' | 'employee' ----
@@ -332,6 +360,6 @@ async function boot(role,tabs,first){
   $('#payRentalAmount').parentElement.disabled=!pay.rentalDue;
   updateSelectedMenu(s.id);
  },1000);
- db.channel('rt').on('postgres_changes',{event:'*',schema:'public',table:'sessions'},refresh).subscribe();
+ db.channel('rt').on('postgres_changes',{event:'*',schema:'public',table:'sessions'},handleSessionChange).subscribe();
 }
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
