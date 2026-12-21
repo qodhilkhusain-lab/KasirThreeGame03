@@ -146,11 +146,11 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
 .seg a{flex:1;padding:9px;border-radius:10px;text-align:center;color:var(--muted);text-transform:capitalize;transition:color .2s,background .2s,box-shadow .2s,transform .2s}
 .seg a.on{background:#7778ed;color:#fff;font-weight:700;box-shadow:0 4px 12px #5552c255}
 nav{
- position:relative;z-index:6;display:flex;flex:0 0 auto;justify-content:center;gap:8px;
+ position:relative;z-index:6;display:flex;flex:0 0 auto;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;
  padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid #ffffff18;
  background:#0b1220e8;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
 }
-nav a{flex:0 1 190px;max-width:220px;padding:9px 12px;border-radius:13px;color:var(--muted);text-align:center;transition:color .22s,background .22s,transform .22s,box-shadow .22s}
+nav a{flex:1 1 120px;max-width:220px;min-width:90px;padding:9px 12px;border-radius:13px;color:var(--muted);text-align:center;transition:color .22s,background .22s,transform .22s,box-shadow .22s}
 nav a.on{background:#8b9cff1c;color:#c4ceff;font-weight:700}
 nav small{margin-top:2px;font-size:11px}
 .ov{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;padding:20px;background:#030713c9;backdrop-filter:blur(5px);animation:overlay-arrive .24s ease-out both}
@@ -261,6 +261,6 @@ nav small{margin-top:2px;font-size:11px}
  .report-actions button{width:100%}
  .monitor-reading{align-items:flex-start;flex-direction:column}
  nav{gap:4px;padding-right:6px;padding-left:6px}
- nav a{padding:8px 5px;font-size:13px}
+ nav a{flex:1 1 82px;max-width:none;padding:8px 5px;font-size:13px}
  nav small{font-size:10px}
 }
