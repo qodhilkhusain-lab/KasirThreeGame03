@@ -50,19 +50,23 @@ function searchExpenses(){
 function clearExpenseFilter(){expenseFrom='';expenseTo='';expenseError='';expenseRange=null;render()}
 function ownerSessionDetail(id){
  const s=sess.find(x=>x.id==id&&x.status=='open');if(!s){alert('Sesi aktif tidak ditemukan.');return}
- const payment=paymentState(s);
+ const payment=paymentState(s),orders=(s.items||[]).map(i=>`<li><span><b>${esc(i.name)} ×${Number(i.qty)||0}</b><small>${rp((Number(i.price)||0)*(Number(i.qty)||0))}</small></span></li>`).join('');
  modal(`<h3>Detail transaksi · ${esc(unitOf(s.unit_id).name)}</h3>
  <p class="m">${esc(s.staff_name||'Penjaga tidak dicatat')} · Shift ${esc(s.shift_name||'tidak dicatat')}</p>
- <p class="m">${sessionDurationText(s)}</p>
+ <div class="owner-live-time" data-live-session="${s.id}">${sessionTimeDisplayHtml(s)}<span class="tag ${timeUrgency(s)}" data-session-status>${timeStatus(s)}</span></div>
  <div class="payment-lines"><div><span>Rental</span><b>${rp(payment.rental)}</b></div><div><span>Menu</span><b>${rp(payment.menuTotal)}</b></div><div><span>Sudah dibayar</span><b>${rp(payment.rentalPaid+payment.menuPaid)}</b></div><div><span>Sisa tagihan</span><b>${rp(payment.due)}</b></div></div>
- ${transactionDetails(s)}<button class="pri" onclick="shut()">Tutup</button>`);
+ <div class="transaction-details"><small>Mulai main: ${htmlText(new Date(s.started_at).toLocaleString('id-ID'))}</small><small>Selesai: ${s.ended_at?htmlText(new Date(s.ended_at).toLocaleString('id-ID')):'Belum tercatat'}</small></div>
+ <button class="menu-drawer-trigger" onclick="openMenuDrawer()">Lihat menu dipesan</button>
+ <section class="menu-panel owner-menu-panel"><div class="menu-panel-heading"><h4>Menu dipesan</h4><button class="menu-drawer-close" onclick="closeMenuDrawer()">Tutup</button></div>${orders?`<ul class="owner-menu-list">${orders}</ul>`:'<p class="m">Belum ada menu dipesan</p>'}</section>
+ <button class="pri" onclick="shut()">Tutup</button>`);
+ configureMenuPanel('.owner-menu-panel')
 }
 const ownerMonitorView=()=>{
  const active=units.filter(u=>u.active),cards=cashierUnitSessions(active);
  const occupied=active.filter(u=>sess.some(s=>s.unit_id==u.id&&s.status=='open')).length;
  return `<section class="monitor-header"><div><span class="eyebrow">PEMANTAUAN LANGSUNG</span><h2>Status penggunaan TV</h2><p class="m">Lihat unit yang sedang digunakan dan sisa waktunya.</p></div><div class="monitor-summary"><span><b>${occupied}</b><small>Dipakai</small></span><i></i><span><b>${active.length-occupied}</b><small>Tersedia</small></span></div></section>
   <div class="grid monitor-grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
-   return `<article class="card monitor-card ${s?'monitor-active':'monitor-free'} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}" role="button" tabindex="0" aria-label="Lihat detail TV ${esc(u.name)}" onclick="ownerSessionDetail(${s.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ownerSessionDetail(${s.id})}"`:''}><div class="monitor-top"><span class="monitor-indicator ${s?'in-use':''}"></span><span class="monitor-state">${s?'Sedang digunakan':'Tersedia'}</span><span class="tag unit-type">${esc(u.type)}</span></div><div class="monitor-unit-heading"><h3>${esc(u.name)}</h3><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<small class="play-duration" data-play-duration>${sessionDurationText(s)}</small><div class="monitor-reading"><small>${htmlText(timerLabel(s).toUpperCase())}</small><strong>${timer(s)}</strong></div><span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span>`:'<p class="m monitor-hint">Belum ada sesi aktif</p>'}</article>`}).join('')||'<p class="m">Belum ada unit PS aktif di katalog.</p>'}</div>`;
+   return `<article class="card monitor-card ${s?'monitor-active':'monitor-free'} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}" role="button" tabindex="0" aria-label="Lihat detail TV ${esc(u.name)}" onclick="ownerSessionDetail(${s.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ownerSessionDetail(${s.id})}"`:''}><div class="monitor-top"><span class="monitor-indicator ${s?'in-use':''}"></span><span class="monitor-state">${s?'Sedang digunakan':'Tersedia'}</span><span class="tag unit-type">${esc(u.type)}</span></div><div class="monitor-unit-heading"><h3>${esc(u.name)}</h3><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`${sessionTimeDisplayHtml(s)}<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span>`:'<p class="m monitor-hint">Belum ada sesi aktif</p>'}</article>`}).join('')||'<p class="m">Belum ada unit PS aktif di katalog.</p>'}</div>`;
 };
 const V={
  kasir:ownerMonitorView,

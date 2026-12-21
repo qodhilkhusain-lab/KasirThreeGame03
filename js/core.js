@@ -19,11 +19,12 @@ const cashierUnitSessions=active=>active.map(unit=>({unit,session:sess.find(s=>s
  return a.unit.name.localeCompare(b.unit.name,'id');
 });
 const timeUrgency=s=>{if(!s.planned_min)return'';const left=remainingSeconds(s);return left<=0?'time-expired':left<=60?'time-critical':left<=300?'time-warning':''};
-const timeStatus=s=>s.planned_min?(remainingSeconds(s)<=0?'WAKTU HABIS':remainingSeconds(s)<=300?`HAMPIR HABIS · ${timer(s)}`:`Sisa waktu · ${timer(s)}`):`${timerLabel(s)} · ${timer(s)}`;
+const timeStatus=s=>{if(!s.planned_min)return'LOSS · BERJALAN';const left=remainingSeconds(s);return left<=0?'WAKTU HABIS':left<=300?'HAMPIR HABIS':'SEDANG BERJALAN'};
 const plannedDurations=[60,120,180,240,300];
 const durationName=m=>m<60?`${m} menit`:m%60?`${Math.floor(m/60)} jam ${m%60} menit`:`${m/60} jam`;
-const timerLabel=s=>s.planned_min?'Sisa waktu':'LOSS · Durasi berjalan';
+const timerLabel=s=>s.planned_min?'Sisa waktu':'Waktu berjalan';
 const sessionDurationText=s=>`Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'} · Sudah main: ${playedDuration(s)}`;
+const sessionTimeDisplayHtml=s=>`<div class="session-time-display ${timeUrgency(s)}" data-session-time><div class="session-time-countdown"><small>${timerLabel(s)}</small><strong data-session-timer>${timer(s)}</strong></div><div class="session-time-elapsed"><small>Sudah main</small><strong data-play-duration>${playedDuration(s)}</strong></div><small class="session-duration-note">Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'}</small></div>`;
 const plannedHours=s=>s.planned_end_at?Math.max(0,new Date(s.planned_end_at)-new Date(s.started_at))/3600000:s.planned_min/60;
 const fee=s=>s.planned_min?Math.round(unitOf(s.unit_id).rate*plannedHours(s)):Math.ceil(unitOf(s.unit_id).rate*elapsedSeconds(s)/3600);
 const menu=s=>(s.items||[]).reduce((a,i)=>a+i.price*i.qty,0);
@@ -84,8 +85,27 @@ async function load(){
  prods.forEach(p=>{if(pendingProductStocks.has(p.id))p.stock=pendingProductStocks.get(p.id)});
  sess.forEach(s=>{if(pendingSessionItems.has(s.id))s.items=pendingSessionItems.get(s.id)});
 }
-const modal=(h,animate=true)=>{$('#md').innerHTML=`<div class="ov${animate?'':' instant'}" onclick="if(event.target==this)shut()"><div class="sheet">${h}</div></div>`};
-const shut=()=>$('#md').innerHTML='';
+const modal=(h,animate=true)=>{
+ const md=$('#md');md.classList.remove('menu-open');
+ md.innerHTML=`<div class="ov${animate?'':' instant'}" onclick="if(event.target==this)shut()"><div class="sheet">${h}</div></div><button class="menu-drawer-backdrop" aria-label="Tutup menu" onclick="closeMenuDrawer()"></button>`
+};
+const shut=()=>{$('#md').classList.remove('menu-open');$('#md').innerHTML=''};
+const openMenuDrawer=()=>$('#md').classList.add('menu-open');
+const closeMenuDrawer=()=>$('#md').classList.remove('menu-open');
+function configureMenuPanel(selector,wasOpen=false,scrollTop=0){
+ const md=$('#md'),sheet=md.querySelector('.sheet'),panel=md.querySelector(selector);
+ if(!sheet||!panel)return;
+ if(window.matchMedia('(max-width:1024px)').matches){
+  panel.classList.add('mobile-menu-drawer');md.append(panel);panel.scrollTop=scrollTop;
+  if(wasOpen)openMenuDrawer()
+ }else{
+  panel.classList.remove('mobile-menu-drawer');sheet.append(panel);panel.scrollTop=scrollTop
+ }
+}
+window.addEventListener('resize',()=>{
+ const md=$('#md'),panel=md.querySelector('.menu-panel');
+ if(panel)configureMenuPanel('.menu-panel',md.classList.contains('menu-open'),panel.scrollTop)
+});
 const go=t=>{featureTransition=t!=tab;tab=t;render();featureTransition=false;if(me.role=='employee'&&t=='kasir'&&!activeShift)editShift()};
 const refresh=async()=>{await load();render()};
 const logout=()=>db.auth.signOut().then(()=>location.replace('index.html'));
@@ -99,7 +119,7 @@ async function addE(){
 
 function render(){
  const shiftControl=me.role=='employee'&&tab=='kasir'?(activeShift?` · Shift ${htmlText(shiftName)} · ${htmlText(guardName)} · <a onclick="finishShift()">Selesaikan shift</a>`:` · <a onclick="editShift()">Atur shift</a>`):'';
- $('#app').innerHTML=`<header><b class="brand"><img class="brand-mark" src="assets/three-game-mark.png" alt=""><span>THREE GAME</span></b><span class="m">${htmlText(me.name)} · ${htmlText(me.role)}${shiftControl} · <a onclick="logout()">Keluar</a></span></header><main${featureTransition?' class="feature-transition"':''}>${V[tab]()}</main><nav>${TABS.map(t=>`<a class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')">${t[1]}<small>${t[2]}</small></a>`).join('')}</nav>`;
+ $('#app').innerHTML=`<header><b class="brand"><img class="brand-mark" src="assets/three-game-mark.png" alt=""><span>THREE GAME</span></b><span class="m">${htmlText(me.name)} · ${htmlText(me.role)}${shiftControl} · <a onclick="logout()">Keluar</a></span></header><div class="workspace"><main${featureTransition?' class="feature-transition"':''}>${V[tab]()}</main><nav class="app-nav" aria-label="Navigasi utama">${TABS.map(t=>`<a class="${t[0]==tab?'on':''}" onclick="go('${t[0]}')">${t[1]}<small>${t[2]}</small></a>`).join('')}</nav></div>`;
 }
 
 // ---- Kasir (dipakai karyawan & owner) ----
@@ -142,29 +162,32 @@ async function finishShift(){
 function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[...plannedDurations,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
 async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga dan shift sebelum mulai.');editShift();return}const{error}=await db.from('sessions').insert({unit_id:id,staff_name:guardName,shift_name:shiftName,planned_min:m||null});if(error){alert(error.message);return}shut();refresh()}
 
-function detail(id,method='Tunai',animate=true){const sheetScrollTop=$('#md .sheet')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Minuman','Makanan','Snack'];
+function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,menuDrawerOpen=md.classList.contains('menu-open'),menuDrawerScrollTop=md.querySelector('.menu-panel')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Minuman','Makanan','Snack'];
  const cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
  const menuItems=prods.filter(p=>p.active&&p.stock!==0);
  const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>`<button class="menu-product" onclick="add(${id},${p.id})"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-add-mark" aria-hidden="true">+</span></button>`).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
  const linePayments=menuLinePayments(s).lines;
  const orderHtml=(s.items||[]).map((i,index)=>{const line=linePayments[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>';
  modal(`<div class="payment-panel">
-  <div class="payment-session-heading"><div><h3>${unitName}</h3><p class="m" data-live-session="${id}">${timerLabel(s)}: <span id="detailTimer">${timer(s)}</span></p></div><div class="payment-session-actions"><button class="time-edit" onclick="editTime(${id})">Ubah waktu</button><button class="time-edit" onclick="moveSession(${id},$('#mt').value)">Pindah TV</button></div></div>
+  <div class="payment-session-heading"><div><h3>${unitName}</h3><div class="payment-live-time session-time-display" data-live-session="${id}" data-session-time><div class="session-time-countdown"><small>${timerLabel(s)}</small><strong id="detailTimer" data-session-timer>${timer(s)}</strong></div><div class="session-time-elapsed"><small>Sudah main</small><strong data-play-duration>${playedDuration(s)}</strong></div><small class="session-duration-note">Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'}</small></div></div><div class="payment-session-actions"><button class="time-edit" onclick="editTime(${id})">Ubah waktu</button><button class="time-edit" onclick="moveSession(${id},$('#mt').value)">Pindah TV</button></div></div>
   <h4>Pembayaran</h4>
   <div class="payment-lines"><div><span>Rental</span><b id="detailRental">${rp(pay.rental)}</b></div><div><span>Menu</span><b id="detailMenu">${rp(pay.menuTotal)}</b></div><div><span>Sudah dibayar</span><b id="detailPaid">${rp(pay.rentalPaid+pay.menuPaid)}</b></div></div>
   <div class="payment-credit" id="detailCreditRow" ${pay.credit?'':'hidden'}><span>Kredit / kelebihan bayar</span><b id="detailCredit">${rp(pay.credit)}</b></div>
   <div class="total-panel"><span><small>Sisa tagihan</small><strong id="detailDue">${rp(pay.due)}</strong></span></div>
   <select id="mt"><option ${method=='Tunai'?'selected':''}>Tunai</option><option ${method=='QRIS'?'selected':''}>QRIS</option></select>
+  <button class="menu-drawer-trigger" onclick="openMenuDrawer()">Tambah menu</button>
    <div class="payment-orders"><h4>Menu dipesan · pilih yang akan dibayar</h4>${orderHtml}</div>
   <div class="payment-buttons"><button onclick="payRental(${id})" ${pay.rentalDue?'':'disabled'}>Bayar rental <span id="payRentalAmount">${rp(pay.rentalDue)}</span></button><button id="paySelectedMenuButton" onclick="paySelectedMenu(${id})" disabled>Bayar menu terpilih <span id="payMenuAmount">${rp(0)}</span></button></div>
   <button class="pri" onclick="fin(${id})">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></button>
  </div>
- <div class="menu-panel"><div class="menu-add-heading"><h4>Tambah menu</h4><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`,animate);
+ <div class="menu-panel"><div class="menu-add-heading"><div class="menu-panel-heading"><h4>Tambah menu</h4><button class="menu-drawer-close" onclick="closeMenuDrawer()">Tutup</button></div><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`,animate);
+ configureMenuPanel('.menu-panel',menuDrawerOpen,menuDrawerScrollTop);
  if(!animate){const sheet=$('#md .sheet');if(sheet)sheet.scrollTop=sheetScrollTop}
  updateSelectedMenu(id)
 }
 function addMenuFromCard(id){
  detail(id);
+ if(window.matchMedia('(max-width:1024px)').matches){openMenuDrawer();return}
  requestAnimationFrame(()=>{
   const sheet=$('#md .sheet'),panel=$('#md .menu-panel');
   if(sheet&&panel)sheet.scrollTo({top:panel.getBoundingClientRect().top-sheet.getBoundingClientRect().top+sheet.scrollTop,behavior:'smooth'})
@@ -269,7 +292,7 @@ function updateSessionCard(sid){
    monitor.classList.remove('monitor-active','time-warning','time-critical','time-expired');monitor.classList.add('monitor-free');monitor.removeAttribute('data-session-id');
    monitor.querySelector('.monitor-indicator')?.classList.remove('in-use');
    const state=monitor.querySelector('.monitor-state');if(state)state.textContent='Tersedia';
-   monitor.querySelector('.monitor-reading')?.remove();monitor.querySelector('[data-session-status]')?.remove();monitor.querySelector('[data-play-duration]')?.remove();
+   monitor.querySelector('.monitor-reading')?.remove();monitor.querySelector('[data-session-time]')?.remove();monitor.querySelector('[data-session-status]')?.remove();monitor.querySelector('[data-play-duration]')?.remove();
    if(!monitor.querySelector('.monitor-hint')){const hint=document.createElement('p');hint.className='m monitor-hint';hint.textContent='Belum ada sesi aktif';monitor.append(hint)}
   }
  }
@@ -281,13 +304,9 @@ function updateOwnerMonitorCard(card,session){
  card.querySelector('.monitor-indicator')?.classList.add('in-use');
  const state=card.querySelector('.monitor-state');if(state)state.textContent='Sedang digunakan';
  card.querySelector('.monitor-hint')?.remove();
- let duration=card.querySelector('[data-play-duration]');
- if(!duration){duration=document.createElement('small');duration.className='play-duration';duration.dataset.playDuration='';card.querySelector('.monitor-unit-heading')?.after(duration)}
- duration.textContent=sessionDurationText(session);
- let reading=card.querySelector('.monitor-reading');
- if(!reading){reading=document.createElement('div');reading.className='monitor-reading';reading.innerHTML='<small></small><strong></strong>';card.append(reading)}
- reading.querySelector('small').textContent=session.planned_min?'SISA WAKTU':'WAKTU BERJALAN';
- reading.querySelector('strong').textContent=timer(session);
+ let timeDisplay=card.querySelector('[data-session-time]');
+ if(timeDisplay)timeDisplay.outerHTML=sessionTimeDisplayHtml(session);
+ else card.querySelector('.monitor-unit-heading')?.insertAdjacentHTML('afterend',sessionTimeDisplayHtml(session));
  let status=card.querySelector('[data-session-status]');
  if(!status){status=document.createElement('span');status.className='tag';status.dataset.sessionStatus='';card.append(status)}
  setUrgencyClass(status,urgency);status.textContent=timeStatus(session)
@@ -308,16 +327,16 @@ function updateSessionCards(){
   if(unitCard){
    setUrgencyClass(unitCard,urgency);
    const status=unitCard.querySelector('[data-session-status]'),amount=unitCard.querySelector('.total-panel strong');
-   const duration=unitCard.querySelector('[data-play-duration]');if(duration)duration.textContent=sessionDurationText(s);
+   const timeDisplay=unitCard.querySelector('[data-session-time]');
+   if(timeDisplay){setUrgencyClass(timeDisplay,urgency);timeDisplay.querySelector('[data-session-timer]').textContent=timer(s);timeDisplay.querySelector('[data-play-duration]').textContent=playedDuration(s)}
    if(status){setUrgencyClass(status,urgency);status.textContent=timeStatus(s)}
    if(amount)amount.textContent=rp(paymentState(s).due)
   }
   if(monitorCard){
    setUrgencyClass(monitorCard,urgency);
-   const status=monitorCard.querySelector('[data-session-status]'),reading=monitorCard.querySelector('.monitor-reading strong');
-   const duration=monitorCard.querySelector('[data-play-duration]');if(duration)duration.textContent=sessionDurationText(s);
+   const status=monitorCard.querySelector('[data-session-status]'),timeDisplay=monitorCard.querySelector('[data-session-time]');
+   if(timeDisplay){setUrgencyClass(timeDisplay,urgency);timeDisplay.querySelector('[data-session-timer]').textContent=timer(s);timeDisplay.querySelector('[data-play-duration]').textContent=playedDuration(s)}
    if(status){setUrgencyClass(status,urgency);status.textContent=timeStatus(s)}
-   if(reading)reading.textContent=timer(s)
   }
  })
 }
@@ -410,7 +429,7 @@ const kasirView=()=>{
 };
 const unitCardHtml=(u,s)=>{
  const urgency=s?timeUrgency(s):'';
- return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`<small class="play-duration" data-play-duration>${sessionDurationText(s)}</small><span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>${sessionActionsHtml(s,u.name)}`:'<span class="tag ok">Tersedia</span>'}</div>`
+ return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`${sessionTimeDisplayHtml(s)}<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>${sessionActionsHtml(s,u.name)}`:'<span class="tag ok">Tersedia</span>'}</div>`
 };
 
 // ---- Mulai halaman: role = 'owner' | 'employee' ----
@@ -438,14 +457,18 @@ async function boot(role,tabs,first){
  setInterval(()=>{
   if(tab!='kasir')return;
   updateSessionCards();
-  const live=$('[data-live-session]');
+  const live=$('#md [data-live-session]');
   if(!live)return;
   const s=sess.find(x=>x.id==live.dataset.liveSession);
   if(!s)return;
+  const urgency=timeUrgency(s),liveTimer=live.querySelector('[data-session-timer]')||$('#detailTimer'),liveElapsed=live.querySelector('[data-play-duration]'),liveDisplay=live.querySelector('[data-session-time]'),liveStatus=live.querySelector('[data-session-status]');
+  if(liveTimer)liveTimer.textContent=timer(s);
+  if(liveElapsed)liveElapsed.textContent=playedDuration(s);
+  if(liveDisplay)setUrgencyClass(liveDisplay,urgency);
+  if(liveStatus){setUrgencyClass(liveStatus,urgency);liveStatus.textContent=timeStatus(s)}
   const detailTimer=$('#detailTimer');
   if(!detailTimer)return;
   const pay=paymentState(s);
-  detailTimer.textContent=timer(s);
   $('#detailRental').textContent=rp(pay.rental);
   $('#detailMenu').textContent=rp(pay.menuTotal);
   $('#detailPaid').textContent=rp(pay.rentalPaid+pay.menuPaid);
