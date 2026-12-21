@@ -2,7 +2,7 @@
 let reportRange=null,reportSessions=[],reportFrom='',reportTo='',reportError='';
 let expenseRange=null,expenseFrom='',expenseTo='',expenseError='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const categories=['Makanan','Minuman','Snack'];
+const categories=['Minuman','Makanan','Snack'];
 function resizeUnitPhoto(file){
  return new Promise((resolve,reject)=>{
   if(!file.type.startsWith('image/')){reject(new Error('Pilih file gambar yang valid.'));return}

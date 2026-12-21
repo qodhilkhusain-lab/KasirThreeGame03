@@ -105,10 +105,12 @@ Karyawan:
   "Selesaikan shift" ditekan. Logout/login atau berpindah perangkat tidak
   mengubah penjaga dan shift yang sedang aktif. Selesaikan sesi rental yang
   masih berjalan sebelum mengakhiri shift.
-- Ketuk TV yang sedang main untuk tambah menu, pindah ke TV kosong, atau
-  selesai & bayar. Memindahkan sesi tidak mengubah waktu, pesanan, atau
-  pembayaran yang sudah tercatat. Kartu sesi menampilkan durasi yang diambil
-  serta waktu yang sudah dimainkan dalam jam dan menit.
+- Kartu TV yang sedang digunakan menyediakan tombol cepat untuk ubah waktu,
+  pindah TV, tambah menu, dan selesaikan sesi. Tombol selesai meminta metode
+  pembayaran; ketuk kartu untuk membuka rincian pembayaran. Memindahkan sesi
+  tidak mengubah waktu, pesanan, atau pembayaran yang sudah tercatat. Kartu
+  sesi menampilkan durasi yang diambil serta waktu yang sudah dimainkan dalam
+  jam dan menit.
 - Tab Riwayat: hanya menampilkan rekap pemasukan transaksi selesai hari ini,
   dirinci per shift dan per transaksi, termasuk pesanan serta waktu mulai dan
   selesai bermain.
