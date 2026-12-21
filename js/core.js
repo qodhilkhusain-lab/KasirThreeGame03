@@ -142,7 +142,7 @@ async function finishShift(){
 function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[...plannedDurations,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
 async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga dan shift sebelum mulai.');editShift();return}const{error}=await db.from('sessions').insert({unit_id:id,staff_name:guardName,shift_name:shiftName,planned_min:m||null});if(error){alert(error.message);return}shut();refresh()}
 
-function detail(id,method='Tunai',animate=true){const s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Minuman','Makanan','Snack'];
+function detail(id,method='Tunai',animate=true){const sheetScrollTop=$('#md .sheet')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Minuman','Makanan','Snack'];
  const cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
  const menuItems=prods.filter(p=>p.active&&p.stock!==0);
  const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>`<button class="menu-product" onclick="add(${id},${p.id})"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-add-mark" aria-hidden="true">+</span></button>`).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
@@ -160,6 +160,7 @@ function detail(id,method='Tunai',animate=true){const s=sess.find(x=>x.id==id),p
   <button class="pri" onclick="fin(${id})">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></button>
  </div>
  <div class="menu-panel"><div class="menu-add-heading"><h4>Tambah menu</h4><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`,animate);
+ if(!animate){const sheet=$('#md .sheet');if(sheet)sheet.scrollTop=sheetScrollTop}
  updateSelectedMenu(id)
 }
 function addMenuFromCard(id){
@@ -232,12 +233,6 @@ async function flushMenuQueue(sid,queue){
     else shut()
    }
    menuWriteQueues.delete(sid);alert(`Pesanan tidak tersimpan: ${failure}`);return
-  }
-  try{await load()}catch(error){
-   if(queue.actions.length)continue;
-   queue.running=false;menuWriteQueues.delete(sid);
-   pendingSessionItems.delete(sid);queue.productIds.forEach(pid=>pendingProductStocks.delete(pid));
-   alert(`Pesanan tersimpan, tetapi data layar gagal diperbarui: ${describeError(error)}`);return
   }
   if(queue.actions.length)continue;
   queue.running=false;menuWriteQueues.delete(sid);

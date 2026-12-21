@@ -226,6 +226,7 @@ nav small{margin-top:2px;font-size:11px}
  .brand-mark{width:34px;height:42px}
  header>span{max-width:70%;flex-wrap:wrap;justify-content:flex-end;font-size:12px}
  main{padding-top:18px}
+ nav{margin-bottom:calc(60px + env(safe-area-inset-bottom))}
  .payment-panel,.menu-panel{padding:13px}
  .payment-session-heading{align-items:flex-start;flex-wrap:wrap}
  .payment-session-actions{width:100%;justify-content:flex-end}
