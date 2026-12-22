@@ -163,12 +163,24 @@ async function finishShift(){
 function start(id){if(!guardName||!shiftName){editShift();return}const u=unitOf(id);modal(`<h3>${u.name}</h3><p class="m">${rp(u.rate)}/jam · pilih durasi</p><div class="grid">${[...plannedDurations,0].map(m=>`<button onclick="begin(${id},${m})">${m?durationName(m):'LOSS'}</button>`).join('')}</div>`)}
 async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga dan shift sebelum mulai.');editShift();return}const{error}=await db.from('sessions').insert({unit_id:id,staff_name:guardName,shift_name:shiftName,planned_min:m||null});if(error){alert(error.message);return}shut();refresh()}
 
-function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,menuDrawerOpen=md.classList.contains('menu-open'),menuDrawerScrollTop=md.querySelector('.menu-panel')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Minuman','Makanan','Snack'];
- const cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
+function menuProductActionsHtml(s,p,id){
+ const qty=Number(s.items?.find(i=>i.id==p.id)?.qty)||0;
+ return `${qty?`<button aria-label="Kurangi ${htmlText(p.name)}" onclick="changeItem(${id},${p.id},-1)">−</button><b class="menu-quantity">Diambil ${qty}</b>`:''}<button class="menu-add-mark" aria-label="Tambah ${htmlText(p.name)}" onclick="add(${id},${p.id})" ${p.stock===0?'disabled':''}>+</button>`
+}
+function menuProductHtml(s,p,id){
+ return `<div class="menu-product" data-menu-product-id="${p.id}"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-product-actions">${menuProductActionsHtml(s,p,id)}</span></div>`
+}
+function menuCatalogHtml(s,id){
+ const baseCats=['Minuman','Makanan','Snack'],cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
  const menuItems=prods.filter(p=>p.active&&(p.stock!==0||(s.items||[]).some(i=>i.id==p.id)));
- const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>{const qty=Number(s.items?.find(i=>i.id==p.id)?.qty)||0;return `<div class="menu-product"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-product-actions">${qty?`<button aria-label="Kurangi ${htmlText(p.name)}" onclick="changeItem(${id},${p.id},-1)">−</button><b class="menu-quantity">Diambil ${qty}</b>`:''}<button class="menu-add-mark" aria-label="Tambah ${htmlText(p.name)}" onclick="add(${id},${p.id})" ${p.stock===0?'disabled':''}>+</button></span></div>`}).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
- const linePayments=menuLinePayments(s).lines;
- const orderHtml=(s.items||[]).map((i,index)=>{const line=linePayments[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>';
+ return cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>menuProductHtml(s,p,id)).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>'
+}
+function sessionOrderHtml(s,id,selected=new Set()){
+ const lines=menuLinePayments(s).lines;
+ return (s.items||[]).map((i,index)=>{const line=lines[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${selected.has(Number(i.id))?'checked':''} ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>'
+}
+function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,menuDrawerOpen=md.classList.contains('menu-open'),menuDrawerScrollTop=md.querySelector('.menu-panel')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name);
+ const menuHtml=menuCatalogHtml(s,id),orderHtml=sessionOrderHtml(s,id);
  modal(`<div class="payment-panel">
   <div class="payment-session-heading"><div><h3>${unitName}</h3><div class="payment-live-time session-time-display" data-live-session="${id}" data-session-time><div class="session-time-countdown"><small>${timerLabel(s)}</small><strong id="detailTimer" data-session-timer>${timer(s)}</strong></div><div class="session-time-elapsed"><small>Sudah main</small><strong data-play-duration>${playedDuration(s)}</strong></div><small class="session-duration-note">Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'}</small></div></div><div class="payment-session-actions"><button class="time-edit" onclick="editTime(${id})">Ubah waktu</button><button class="time-edit" onclick="moveSession(${id},$('#mt').value)">Pindah TV</button></div></div>
   <h4>Pembayaran</h4>
@@ -269,11 +281,38 @@ function optimisticMenuChange(sid,pid,delta,items,method){
  if(!s||!p||menuWriteQueues.get(sid)?.failed)return;
  s.items=items;pendingSessionItems.set(sid,items.map(item=>({...item})));
  if(p.stock!=null){p.stock+=delta;pendingProductStocks.set(pid,p.stock)}
- updateSessionCard(sid);detail(sid,method,false);
+ updateSessionCard(sid);updateSessionDetail(sid,pid);
  let queue=menuWriteQueues.get(sid);
  if(!queue){queue={actions:[],productIds:new Set(),running:false,failed:false,method};menuWriteQueues.set(sid,queue)}
  queue.actions.push({pid,delta,items:items.map(item=>({...item}))});queue.productIds.add(pid);
  if(!queue.running)void flushMenuQueue(sid,queue)
+}
+function updateSessionDetail(sid,pid){
+ const s=sess.find(x=>x.id==sid),live=$('#md [data-live-session]');
+ if(!s||Number(live?.dataset.liveSession)!==Number(sid))return;
+ const product=prods.find(p=>p.id==pid),productElement=$(`#md [data-menu-product-id="${pid}"]`);
+ if(product&&productElement){
+  const activeElement=document.activeElement,activeAction=activeElement?.getAttribute('aria-label'),actions=productElement.querySelector('.menu-product-actions');
+  productElement.querySelector('.menu-product-info small').textContent=`${rp(product.price)} · ${product.stock==null?'Stok bebas':`Stok ${product.stock}`}`;
+  actions.innerHTML=menuProductActionsHtml(s,product,sid);
+  if(activeAction){
+   const buttons=[...actions.querySelectorAll('button')],focused=buttons.find(button=>button.getAttribute('aria-label')==activeAction&&!button.disabled)||buttons.find(button=>!button.disabled);
+   focused?.focus({preventScroll:true})
+  }
+ }
+ const orders=$('#md .payment-orders');
+ if(orders){
+  const selected=new Set([...orders.querySelectorAll('.menu-pay-select:checked')].map(input=>Number(input.value))),scrollTop=orders.scrollTop;
+  orders.innerHTML=`<h4>Menu dipesan · pilih yang akan dibayar</h4>${sessionOrderHtml(s,sid,selected)}`;
+  orders.scrollTop=scrollTop
+ }
+ const pay=paymentState(s);
+ $('#detailRental').textContent=rp(pay.rental);$('#detailMenu').textContent=rp(pay.menuTotal);
+ $('#detailPaid').textContent=rp(pay.rentalPaid+pay.menuPaid);$('#detailCredit').textContent=rp(pay.credit);
+ $('#detailCreditRow').hidden=!pay.credit;$('#detailDue').textContent=rp(pay.due);
+ $('#payRentalAmount').textContent=rp(pay.rentalDue);$('#payRentalAmount').parentElement.disabled=!pay.rentalDue;
+ $('#payBalance').textContent=rp(pay.due);
+ updateSelectedMenu(sid)
 }
 function updateSessionCard(sid){
  const card=document.querySelector(`.unit[data-session-id="${sid}"]`),monitor=document.querySelector(`.monitor-card[data-session-id="${sid}"]`);
