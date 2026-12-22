@@ -24,6 +24,7 @@ async function route(){
 
 async function signin(){
   $('#er').textContent='';
+  if(!await sessionCleanup)return;
   const{error}=await db.auth.signInWithPassword({email:$('#e').value.trim(),password:$('#p').value});
   if(error)$('#er').textContent=error.message;
   else await route();
@@ -31,6 +32,18 @@ async function signin(){
 
 document.addEventListener('keydown',e=>{if(e.key==='Enter')signin()});
 
-if(new URLSearchParams(location.search).has('logout')) db.auth.signOut();
-else route();
+let sessionCleanup=Promise.resolve(true);
+if(new URLSearchParams(location.search).has('logout')){
+  sessionCleanup=(async()=>{
+    try{
+      const{error}=await db.auth.signOut({scope:'local'});
+      if(error)throw error;
+      history.replaceState(null,'',location.pathname);
+      return true;
+    }catch(error){
+      $('#er').textContent='Gagal keluar: '+(error instanceof Error?error.message:String(error));
+      return false;
+    }
+  })();
+}else route();
 </script></body></html>

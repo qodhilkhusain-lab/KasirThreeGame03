@@ -110,7 +110,7 @@ window.addEventListener('resize',()=>{
 });
 const go=t=>{featureTransition=t!=tab;tab=t;render();featureTransition=false;if(me.role=='employee'&&t=='kasir'&&!activeShift)editShift()};
 const refresh=async()=>{await load();render()};
-const logout=()=>db.auth.signOut().then(()=>location.replace('index.html'));
+const logout=()=>location.replace('index.html?logout');
 
 async function addE(){
  const category=$('#ek').value.trim(),note=$('#ec').value.trim(),amount=Number($('#ea').value);
@@ -179,7 +179,7 @@ function sessionOrderHtml(s,id,selected=new Set()){
  const lines=menuLinePayments(s).lines;
  return (s.items||[]).map((i,index)=>{const line=lines[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${selected.has(Number(i.id))?'checked':''} ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>'
 }
-function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,menuDrawerOpen=md.classList.contains('menu-open'),menuDrawerScrollTop=md.querySelector('.menu-panel')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name);
+function detail(id,method='Tunai',animate=true,scrollToPayment=false){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,menuDrawerOpen=md.classList.contains('menu-open'),menuDrawerScrollTop=md.querySelector('.menu-panel')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name);
  const menuHtml=menuCatalogHtml(s,id),orderHtml=sessionOrderHtml(s,id);
  modal(`<div class="payment-panel">
   <div class="payment-session-heading"><div><h3>${unitName}</h3><div class="payment-live-time session-time-display" data-live-session="${id}" data-session-time><div class="session-time-countdown"><small>${timerLabel(s)}</small><strong id="detailTimer" data-session-timer>${timer(s)}</strong></div><div class="session-time-elapsed"><small>Sudah main</small><strong data-play-duration>${playedDuration(s)}</strong></div><small class="session-duration-note">Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'}</small></div></div><div class="payment-session-actions"><button class="time-edit" onclick="editTime(${id})">Ubah waktu</button><button class="time-edit" onclick="moveSession(${id},$('#mt').value)">Pindah TV</button></div></div>
@@ -197,7 +197,19 @@ function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop
  configureMenuPanel('.menu-panel',menuDrawerOpen,menuDrawerScrollTop);
  if(!animate){const sheet=$('#md .sheet');if(sheet)sheet.scrollTop=sheetScrollTop}
  updateSelectedMenu(id)
+ if(scrollToPayment){
+  closeMenuDrawer();
+  requestAnimationFrame(()=>{
+   const sheet=$('#md .sheet'),buttons=$('#md .payment-buttons');
+   if(sheet&&buttons){
+    sheet.scrollTo({top:buttons.getBoundingClientRect().top-sheet.getBoundingClientRect().top+sheet.scrollTop-12,behavior:'smooth'});
+    const enabledButton=buttons.querySelector('button:not(:disabled)');
+    enabledButton?.focus({preventScroll:true})
+   }
+  })
+ }
 }
+function openPayment(id){detail(id,'Tunai',true,true)}
 function addMenuFromCard(id){
  detail(id);
  if(window.matchMedia('(max-width:1024px)').matches){openMenuDrawer();return}
@@ -212,7 +224,7 @@ function quickFinish(id){
  const due=paymentState(s).due;
  modal(`<h3>Selesaikan sesi · ${htmlText(unitOf(s.unit_id).name)}</h3><div class="payment-lines"><div><span>Sisa tagihan</span><b>${rp(due)}</b></div></div><label class="quick-finish-method">Metode pembayaran<select id="quickFinishMethod"><option>Tunai</option><option>QRIS</option></select></label><button class="pri" onclick="fin(${id},$('#quickFinishMethod').value)">Selesaikan & bayar sisa ${rp(due)}</button>`)
 }
-const sessionActionsHtml=(s,name)=>`<div class="session-utility-actions" aria-label="Pengaturan sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="editTime(${s.id})">Ubah waktu</button><button onclick="moveSession(${s.id})">Pindah TV</button></div><div class="session-actions" aria-label="Aksi sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="addMenuFromCard(${s.id})">Tambah menu</button><button onclick="detail(${s.id})">Bayar menu/rental</button><button class="session-finish" onclick="quickFinish(${s.id})">Selesaikan</button></div>`;
+const sessionActionsHtml=(s,name)=>`<div class="session-utility-actions" aria-label="Pengaturan sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="editTime(${s.id})">Ubah waktu</button><button onclick="moveSession(${s.id})">Pindah TV</button></div><div class="session-actions" aria-label="Aksi sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="addMenuFromCard(${s.id})">Tambah menu</button><button onclick="openPayment(${s.id})">Bayar menu/rental</button><button class="session-finish" onclick="quickFinish(${s.id})">Selesaikan</button></div>`;
 function moveSession(id,method='Tunai'){
  const session=sess.find(s=>s.id==id&&s.status=='open');if(!session){alert('Sesi aktif tidak ditemukan.');return}
  const available=units.filter(u=>u.active&&u.id!=session.unit_id&&!sess.some(s=>s.unit_id==u.id&&s.status=='open'));
@@ -478,7 +490,7 @@ const kasirView=()=>{
 };
 const unitCardHtml=(u,s)=>{
  const urgency=s?timeUrgency(s):'';
- return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`detail(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`${sessionTimeDisplayHtml(s)}<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>${sessionActionsHtml(s,u.name)}`:'<span class="tag ok">Tersedia</span>'}</div>`
+ return `<div class="card unit ${s?'busy':''} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}"`:''} onclick="${s?`openPayment(${s.id})`:`start(${u.id})`}"><div class="unit-type-row"><span class="tag unit-type">${htmlText(u.type)}</span></div><div class="unit-heading"><b>${htmlText(u.name)}</b><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`${sessionTimeDisplayHtml(s)}<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span><div class="total-panel"><span><small>Sisa tagihan</small><strong>${rp(paymentState(s).due)}</strong></span></div>${sessionActionsHtml(s,u.name)}`:'<span class="tag ok">Tersedia</span>'}</div>`
 };
 
 // ---- Mulai halaman: role = 'owner' | 'employee' ----
