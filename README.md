@@ -101,13 +101,18 @@ Netlify, aplikasi ikut ter-update tanpa membuat APK baru. Perlu internet.
 ## Cara pakai harian
 Karyawan:
 - Login > Kasir. Ketuk TV "Tersedia", pilih durasi (atau LOSS).
-- Atur nama penjaga dan shift sebelum mulai; shift tersimpan sampai tombol
-  "Selesaikan shift" ditekan. Logout/login atau berpindah perangkat tidak
-  mengubah penjaga dan shift yang sedang aktif. Selesaikan sesi rental yang
-  masih berjalan sebelum mengakhiri shift.
-- Kartu TV yang sedang digunakan menyediakan tombol cepat untuk ubah waktu,
-  pindah TV, tambah menu, dan selesaikan sesi. Tombol selesai meminta metode
-  pembayaran; ketuk kartu untuk membuka rincian pembayaran. Memindahkan sesi
+- Atur nama penjaga dan pilih shift Pagi atau Malam sebelum mulai; shift
+  tersimpan sampai tombol "Selesaikan shift" ditekan. Logout/login atau berpindah perangkat tidak
+  mengubah penjaga dan shift yang sedang aktif. Shift dapat diakhiri meski
+  masih ada sesi rental yang berjalan. Saat sesi diselesaikan, transaksi
+  dicatat ke shift terakhir petugas yang menekan tombol selesai.
+- Kartu TV yang sedang digunakan menyediakan tombol cepat untuk tambah menu,
+  membuka pembayaran menu/rental, dan menyelesaikan sesi. Jumlah menu yang
+  diambil bisa diatur dari tampilan tambah menu. Tombol ubah waktu dan pindah TV
+  tersedia terpisah dari aksi pembayaran. Rincian pembayaran menyediakan
+  pilihan bayar rental atau bayar menu yang dipilih;
+  nominal dihitung otomatis dan pembayaran tidak menutup sesi. Tombol selesai
+  meminta metode pembayaran. Memindahkan sesi
   tidak mengubah waktu, pesanan, atau pembayaran yang sudah tercatat. Kartu
   sesi menampilkan durasi yang diambil serta waktu yang sudah dimainkan dalam
   jam dan menit.
@@ -126,9 +131,11 @@ Owner:
   rincian pesanan, waktu, pembayaran, dan sisa tagihan. Kartu TV juga
   menampilkan durasi yang diambil dan waktu yang sudah dimainkan. Owner tidak
   dapat memulai sesi atau melakukan transaksi dari sini.
-- Laporan menampilkan pendapatan per shift dan penjaga, serta dapat menghapus
-  transaksi yang tidak sesuai. Setiap transaksi menampilkan rincian pesanan
-  serta waktu mulai dan selesai bermain.
+- Laporan menampilkan pendapatan per shift dan dapat difilter berdasarkan nama
+  penjaga untuk melihat pendapatan serta transaksi penjaga tersebut. Nama akun
+  umum `user` dan Owner tidak ditampilkan sebagai penjaga.
+  Laporan juga dapat menghapus transaksi yang tidak sesuai. Setiap transaksi
+  menampilkan rincian pesanan serta waktu mulai dan selesai bermain.
 - Biaya: lihat biaya owner dan karyawan dalam rekap harian beserta nama
   pencatat. Owner dapat mencari berdasarkan rentang tanggal, mencatat,
   mengubah, atau menghapus pengeluaran.

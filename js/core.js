@@ -2,6 +2,8 @@
 const db=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true}});
 const $=s=>document.querySelector(s),rp=n=>'Rp '+Math.round(n||0).toLocaleString('id-ID');
 const htmlText=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const isGenericStaffName=name=>['user','owner'].includes(String(name??'').trim().toLowerCase());
+const shiftNames=['Pagi','Malam'];
 let me,units=[],prods=[],sess=[],exps=[],tab,TABS=[],per='hari',guardName='',shiftName='',shiftStorageKey='',activeShift=null,featureTransition=false;
 const pendingSessionItems=new Map(),pendingProductStocks=new Map(),menuWriteQueues=new Map();
 const pendingMenuEvents=new Map(),pendingMenuEventTimers=new Map();
@@ -123,8 +125,10 @@ function render(){
 }
 
 // ---- Kasir (dipakai karyawan & owner) ----
-function editShift(){if(activeShift)return;modal(`<h3>Atur shift penjaga</h3><input id="guardName" placeholder="Nama penjaga" value="${htmlText(me.name)}"><input id="shiftName" placeholder="Nama shift, contoh: Pagi"><button class="pri" onclick="saveShift()">Mulai shift</button>`)}
+function editShift(){if(activeShift)return;const suggestedName=[guardName,me.name].find(name=>name&&!isGenericStaffName(name))||'';modal(`<h3>Atur shift penjaga</h3><input id="guardName" placeholder="Nama penjaga" value="${htmlText(suggestedName)}"><select id="shiftName"><option value="">Pilih shift</option>${shiftNames.map(name=>`<option value="${name}" ${shiftName==name?'selected':''}>${name}</option>`).join('')}</select><button class="pri" onclick="saveShift()">Mulai shift</button>`)}
 async function persistShift(name,shift){
+ if(isGenericStaffName(name)){alert('Masukkan nama penjaga sebenarnya, bukan nama akun user/owner.');return false}
+ if(!shiftNames.includes(shift)){alert('Pilih shift Pagi atau Malam.');return false}
  const{data,error}=await db.from('staff_shifts').insert({guard_name:name,shift_name:shift}).select().single();
  if(error){
   if(error.code=='23505'){
@@ -150,9 +154,6 @@ async function saveLegacyShift(){
 }
 async function finishShift(){
  if(!activeShift)return;
- const{data:openSession,error:sessionError}=await db.from('sessions').select('id').eq('staff_id',me.id).eq('status','open').limit(1).maybeSingle();
- if(sessionError){alert(`Gagal memeriksa sesi rental aktif: ${sessionError.message}`);return}
- if(openSession){alert('Selesaikan semua sesi rental yang masih berjalan sebelum mengakhiri shift.');return}
  if(!confirm(`Akhiri shift ${shiftName} · ${guardName}?`))return;
  const{data,error}=await db.from('staff_shifts').update({ended_at:new Date().toISOString()}).eq('id',activeShift.id).is('ended_at',null).select().maybeSingle();
  if(error){alert(`Gagal mengakhiri shift: ${error.message}`);return}
@@ -164,8 +165,8 @@ async function begin(id,m){if(!guardName||!shiftName){alert('Atur nama penjaga d
 
 function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,menuDrawerOpen=md.classList.contains('menu-open'),menuDrawerScrollTop=md.querySelector('.menu-panel')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name),baseCats=['Minuman','Makanan','Snack'];
  const cats=[...baseCats,...new Set(prods.map(p=>p.category).filter(c=>!baseCats.includes(c)).sort())];
- const menuItems=prods.filter(p=>p.active&&p.stock!==0);
- const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>`<button class="menu-product" onclick="add(${id},${p.id})"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-add-mark" aria-hidden="true">+</span></button>`).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
+ const menuItems=prods.filter(p=>p.active&&(p.stock!==0||(s.items||[]).some(i=>i.id==p.id)));
+ const menuHtml=cats.map(c=>{const items=menuItems.filter(p=>p.category==c);return items.length?`<section class="menu-category"><h5>${htmlText(c)}</h5><div class="menu-catalog-grid">${items.map(p=>{const qty=Number(s.items?.find(i=>i.id==p.id)?.qty)||0;return `<div class="menu-product"><span class="menu-product-info"><b>${htmlText(p.name)}</b><small>${rp(p.price)} · ${p.stock==null?'Stok bebas':`Stok ${p.stock}`}</small></span><span class="menu-product-actions">${qty?`<button aria-label="Kurangi ${htmlText(p.name)}" onclick="changeItem(${id},${p.id},-1)">−</button><b class="menu-quantity">Diambil ${qty}</b>`:''}<button class="menu-add-mark" aria-label="Tambah ${htmlText(p.name)}" onclick="add(${id},${p.id})" ${p.stock===0?'disabled':''}>+</button></span></div>`}).join('')}</div></section>`:''}).join('')||'<p class="m">Belum ada menu</p>';
  const linePayments=menuLinePayments(s).lines;
  const orderHtml=(s.items||[]).map((i,index)=>{const line=linePayments[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>';
  modal(`<div class="payment-panel">
@@ -177,10 +178,10 @@ function detail(id,method='Tunai',animate=true){const md=$('#md'),sheetScrollTop
   <select id="mt"><option ${method=='Tunai'?'selected':''}>Tunai</option><option ${method=='QRIS'?'selected':''}>QRIS</option></select>
   <button class="menu-drawer-trigger" onclick="openMenuDrawer()">Tambah menu</button>
    <div class="payment-orders"><h4>Menu dipesan · pilih yang akan dibayar</h4>${orderHtml}</div>
-  <div class="payment-buttons"><button onclick="payRental(${id})" ${pay.rentalDue?'':'disabled'}>Bayar rental <span id="payRentalAmount">${rp(pay.rentalDue)}</span></button><button id="paySelectedMenuButton" onclick="paySelectedMenu(${id})" disabled>Bayar menu terpilih <span id="payMenuAmount">${rp(0)}</span></button></div>
+  <div class="payment-buttons"><button onclick="payRental(${id})" ${pay.rentalDue?'':'disabled'}>Bayar rental <span id="payRentalAmount">${rp(pay.rentalDue)}</span></button><button id="paySelectedMenuButton" onclick="paySelectedMenu(${id})" disabled>Bayar menu yang dipilih <span id="payMenuAmount">${rp(0)}</span></button></div>
   <button class="pri" onclick="fin(${id})">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></button>
  </div>
- <div class="menu-panel"><div class="menu-add-heading"><div class="menu-panel-heading"><h4>Tambah menu</h4><button class="menu-drawer-close" onclick="closeMenuDrawer()">Tutup</button></div><p class="m">Ketuk menu atau tombol + untuk menambahkan satu item.</p></div>${menuHtml}</div>`,animate);
+ <div class="menu-panel"><div class="menu-add-heading"><div class="menu-panel-heading"><h4>Tambah menu</h4><button class="menu-drawer-close" onclick="closeMenuDrawer()">Tutup</button></div><p class="m">Tekan + untuk menambah dan − untuk mengurangi jumlah menu yang diambil.</p></div>${menuHtml}</div>`,animate);
  configureMenuPanel('.menu-panel',menuDrawerOpen,menuDrawerScrollTop);
  if(!animate){const sheet=$('#md .sheet');if(sheet)sheet.scrollTop=sheetScrollTop}
  updateSelectedMenu(id)
@@ -199,7 +200,7 @@ function quickFinish(id){
  const due=paymentState(s).due;
  modal(`<h3>Selesaikan sesi · ${htmlText(unitOf(s.unit_id).name)}</h3><div class="payment-lines"><div><span>Sisa tagihan</span><b>${rp(due)}</b></div></div><label class="quick-finish-method">Metode pembayaran<select id="quickFinishMethod"><option>Tunai</option><option>QRIS</option></select></label><button class="pri" onclick="fin(${id},$('#quickFinishMethod').value)">Selesaikan & bayar sisa ${rp(due)}</button>`)
 }
-const sessionActionsHtml=(s,name)=>`<div class="session-actions" aria-label="Aksi sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="editTime(${s.id})">Ubah waktu</button><button onclick="moveSession(${s.id})">Pindah TV</button><button onclick="addMenuFromCard(${s.id})">Tambah menu</button><button class="session-finish" onclick="quickFinish(${s.id})">Selesaikan</button></div>`;
+const sessionActionsHtml=(s,name)=>`<div class="session-utility-actions" aria-label="Pengaturan sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="editTime(${s.id})">Ubah waktu</button><button onclick="moveSession(${s.id})">Pindah TV</button></div><div class="session-actions" aria-label="Aksi sesi TV ${htmlText(name)}" onclick="event.stopPropagation()"><button onclick="addMenuFromCard(${s.id})">Tambah menu</button><button onclick="detail(${s.id})">Bayar menu/rental</button><button class="session-finish" onclick="quickFinish(${s.id})">Selesaikan</button></div>`;
 function moveSession(id,method='Tunai'){
  const session=sess.find(s=>s.id==id&&s.status=='open');if(!session){alert('Sesi aktif tidak ditemukan.');return}
  const available=units.filter(u=>u.active&&u.id!=session.unit_id&&!sess.some(s=>s.unit_id==u.id&&s.status=='open'));
@@ -379,6 +380,7 @@ async function payRental(id){
 }
 async function paySelectedMenu(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
+ if(menuWriteQueues.get(id)?.running){alert('Tunggu sampai perubahan menu selesai disimpan sebelum melakukan pembayaran.');return}
  const selected=new Set([...document.querySelectorAll('#md .menu-pay-select:checked')].map(x=>Number(x.value))),lines=menuLinePayments(s).lines;
  const amount=lines.reduce((sum,line)=>sum+(selected.has(line.id)?line.due:0),0);
  if(!selected.size||amount<=0){alert('Pilih menu yang masih memiliki sisa pembayaran.');return}
@@ -412,11 +414,19 @@ async function changeToLoss(id){
 }
 async function fin(id,method){
  const s=sess.find(x=>x.id==id);if(!s)return;
+ let finishingShift=me.role=='employee'?activeShift:null;
+ if(me.role=='employee'&&!finishingShift){
+  const{data,error}=await db.from('staff_shifts').select().eq('staff_id',me.id).order('started_at',{ascending:false}).limit(1).maybeSingle();
+  if(error){alert(`Gagal membaca shift terakhir: ${error.message}`);return}
+  finishingShift=data;
+  if(!finishingShift){alert('Atur shift terlebih dahulu agar transaksi tercatat pada shift petugas yang menyelesaikannya.');editShift();return}
+ }
  const endedAt=new Date().toISOString(),closed={...s,ended_at:endedAt},settlement=paymentState(closed),rental=settlement.rental,menuTotal=settlement.menuTotal,total=rental+menuTotal;
  if(settlement.credit>0&&!confirm(`Sisa tagihan ${rp(settlement.due)} dan kredit/kelebihan bayar ${rp(settlement.credit)}. Bayar sisa tagihan dan kembalikan kredit sebelum menutup sesi?`))return;
  const items=(s.items||[]).map(i=>({...i,paid_amount:i.price*i.qty}));
  const paymentMethod=method||$('#mt')?.value||'Tunai';
- const{data,error}=await db.from('sessions').update({status:'done',ended_at:endedAt,rental_fee:rental,paid:total,rental_paid:rental,menu_paid:menuTotal,items,method:paymentMethod}).eq('id',id).eq('status','open').select('id').maybeSingle();
+ const attribution=finishingShift?{staff_id:me.id,staff_name:finishingShift.guard_name,shift_name:finishingShift.shift_name}:{};
+ const{data,error}=await db.from('sessions').update({status:'done',ended_at:endedAt,rental_fee:rental,paid:total,rental_paid:rental,menu_paid:menuTotal,items,method:paymentMethod,...attribution}).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran akhir tidak dicatat.');return}shut();refresh()
 }
 
@@ -446,7 +456,7 @@ async function boot(role,tabs,first){
   if(activeShift){guardName=activeShift.guard_name;shiftName=activeShift.shift_name}
   else{
    const legacyGuard=localStorage.getItem(`${shiftStorageKey}-guard`),legacyShift=localStorage.getItem(`${shiftStorageKey}-name`);
-   guardName=legacyGuard||me.name||'';shiftName=legacyShift||'';
+   guardName=[legacyGuard,me.name].find(name=>name&&!isGenericStaffName(name))||'';shiftName=shiftNames.includes(legacyShift?.trim())?legacyShift.trim():'';
   }
  }
  TABS=tabs;tab=first;await refresh();

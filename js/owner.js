@@ -1,5 +1,5 @@
 // Halaman OWNER: Laporan, Kasir, Katalog, Biaya
-let reportRange=null,reportSessions=[],reportFrom='',reportTo='',reportError='';
+let reportRange=null,reportSessions=[],reportFrom='',reportTo='',reportError='',reportStaff='';
 let expenseRange=null,expenseFrom='',expenseTo='',expenseError='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const categories=['Minuman','Makanan','Snack'];
@@ -32,6 +32,7 @@ function resizeUnitPhoto(file){
 const row=(item,kind)=>`<div class="card catalog-item"><span><b>${esc(item.name)}</b><small class="m">${kind=='unit'?`${esc(item.type)} · ${rp(item.rate)}/jam`:`${esc(item.category)} · ${rp(item.price)} · stok ${item.stock??'∞'}`}</small></span><div class="catalog-actions"><button onclick="edit${kind=='unit'?'Unit':'Product'}(${item.id})">Edit</button><button onclick="del('${kind=='unit'?'units':'products'}',${item.id})">Hapus</button></div></div>`;
 const transactionList=a=>a.map(s=>`<div class="card transaction-row"><div><b>${esc(unitOf(s.unit_id).name)}</b><small class="m">${esc(s.staff_name||'Penjaga tidak dicatat')} · Shift ${esc(s.shift_name||'tidak dicatat')}</small>${transactionDetails(s)}</div><span class="transaction-actions"><b>${rp(tot(s))}</b><button onclick="deleteTransaction(${s.id})">Hapus</button></span></div>`).join('')||'<p class="m">Belum ada data</p>';
 const choosePeriod=p=>{per=p;reportRange=null;reportSessions=[];reportFrom='';reportTo='';reportError='';render()};
+const chooseReportStaff=name=>{reportStaff=name;render()};
 const inRange=(d,r)=>{const k=dateKey(d);return(!r.from||k>=r.from)&&(!r.to||k<=r.to)};
 function ownerExpenseView(){
  const rows=expenseRange?exps.filter(e=>inRange(e.date,expenseRange)):exps;
@@ -73,16 +74,21 @@ const V={
  laporan(){
   const S=reportRange?reportSessions:sess.filter(s=>s.status=='done'&&inP(s.started_at,per));
   const E=reportRange?exps.filter(e=>inRange(e.date,reportRange)):exps.filter(e=>inP(e.date,per));
+  const namedSessions=S.filter(s=>s.staff_id!=me.id&&String(s.staff_name||'').trim()&&!isGenericStaffName(s.staff_name));
+  const visibleSessions=reportStaff?namedSessions.filter(s=>String(s.staff_name).trim()==reportStaff):namedSessions;
+  const staffNames=[...new Set([...sess,...reportSessions].filter(s=>s.status=='done'&&s.staff_id!=me.id&&String(s.staff_name||'').trim()&&!isGenericStaffName(s.staff_name)).map(s=>String(s.staff_name).trim()))].sort((a,b)=>a.localeCompare(b,'id'));
+  if(reportStaff&&!staffNames.includes(reportStaff))staffNames.unshift(reportStaff);
   const inc=S.reduce((a,s)=>a+tot(s),0),out=E.reduce((a,e)=>a+e.amount,0),by={},byShift={};
-  S.forEach(s=>{const amount=tot(s),staff=s.staff_name||'Penjaga tidak dicatat',key=`${s.shift_name||'Shift tidak dicatat'} · ${staff}`;by[staff]=(by[staff]||0)+amount;byShift[key]=(byShift[key]||0)+amount});
+  visibleSessions.forEach(s=>{const amount=tot(s),staff=String(s.staff_name).trim(),shift=s.shift_name||'Shift tidak dicatat';by[staff]=(by[staff]||0)+amount;byShift[shift]=(byShift[shift]||0)+amount});
   return `<div class="seg">${['hari','minggu','bulan'].map(p=>`<a class="${p==per&&!reportRange?'on':''}" onclick="choosePeriod('${p}')">${p}</a>`).join('')}</div>
   <div class="card report-search"><h4>Cari riwayat berdasarkan tanggal</h4><div class="date-fields"><label>Dari<input id="reportFrom" type="date" value="${reportFrom}"></label><label>Sampai<input id="reportTo" type="date" value="${reportTo}"></label></div>
   <div class="report-actions"><button class="pri" onclick="searchReport()">Cari tanggal</button><button onclick="clearReport()">Hapus filter</button></div>${reportError?`<p class="error">${esc(reportError)}</p>`:''}</div>
   <div class="grid"><div class="card"><small class="m">Pemasukan</small><h2>${rp(inc)}</h2></div><div class="card"><small class="m">Pengeluaran</small><h2>${rp(out)}</h2></div></div>
   <div class="card"><small class="m">Saldo bersih</small><h2 style="color:var(--g)">${rp(inc-out)}</h2></div>
-  <h4>Per petugas</h4>${Object.entries(by).map(([n,v])=>`<div class="card row"><span>${esc(n)}</span><b>${rp(v)}</b></div>`).join('')||'<p class="m">-</p>'}
-  <h4>Pendapatan per shift dan penjaga</h4>${Object.entries(byShift).map(([n,v])=>`<div class="card row"><span>${esc(n)}</span><b>${rp(v)}</b></div>`).join('')||'<p class="m">-</p>'}
-  <h4>Transaksi</h4>${transactionList(S)}`},
+  <h4>Pendapatan per penjaga</h4><div class="card report-search"><label>Filter nama penjaga<select id="reportStaff" onchange="chooseReportStaff(this.value)"><option value="">Semua penjaga</option>${staffNames.map(name=>`<option value="${esc(name)}" ${reportStaff==name?'selected':''}>${esc(name)}</option>`).join('')}</select></label></div>
+  ${Object.entries(by).sort(([a],[b])=>a.localeCompare(b,'id')).map(([n,v])=>`<div class="card row"><span>${esc(n)}</span><b>${rp(v)}</b></div>`).join('')||'<p class="m">Tidak ada transaksi untuk penjaga ini</p>'}
+  <h4>Pendapatan per shift</h4>${Object.entries(byShift).map(([n,v])=>`<div class="card row"><span>${esc(n)}</span><b>${rp(v)}</b></div>`).join('')||'<p class="m">-</p>'}
+  <h4>Transaksi${reportStaff?` · ${esc(reportStaff)}`:''}</h4>${transactionList(visibleSessions)}`},
  katalog(){const unitsList=units.filter(u=>u.active),productsList=prods.filter(p=>p.active);
   return `<h4>Daftar unit PS</h4><div class="card"><input id="un" placeholder="Nama (TV 1)"><select id="ut"><option>PS3</option><option>PS4</option><option>PS5</option></select><input id="ur" type="number" placeholder="Tarif per jam"><label class="photo-upload">Foto unit (opsional, otomatis diperkecil)<input id="uiPhoto" type="file" accept="image/*"></label><button class="pri" onclick="addU()">Tambah unit</button></div>
   ${unitsList.map(u=>row(u,'unit')).join('')||'<p class="m">Belum ada unit PS</p>'}
