@@ -250,6 +250,8 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
  .app-nav{order:-1;align-self:center;flex:0 0 76px;width:76px;height:fit-content;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:8px;margin:0;padding:10px 4px;border:1px solid #ffffff18;border-radius:16px}
  .app-nav a{display:flex;flex:0 0 auto;align-items:center;justify-content:center;flex-direction:column;gap:4px;width:100%;min-width:0;max-width:none;padding:10px 2px;font-size:12px;line-height:1.2}
  .app-nav small{margin-top:0;font-size:10px}
+ .login{width:min(100%,400px);margin:clamp(24px,8vh,80px) auto 24px;padding:clamp(20px,4vw,30px)}
+ .login-logo{width:min(100%,220px);margin-bottom:14px}
  .menu-drawer-trigger{display:block;margin:10px 0;padding:11px 12px;border-color:#5de0dc55;background:#12343c;color:#9be9e2;font-weight:700}
  .menu-drawer-close{display:block;width:auto;margin:0;padding:8px 11px;font-size:13px}
  #md.menu-open .menu-drawer-backdrop{display:block}
@@ -262,6 +264,11 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
  .brand-mark{width:34px;height:42px}
  header>span{max-width:70%;flex-wrap:wrap;justify-content:flex-end;font-size:12px}
  main{padding-top:18px}
+ .login{width:min(100%,360px);margin:clamp(16px,4vh,30px) auto calc(16px + env(safe-area-inset-bottom));padding:20px}
+ .login-logo{width:min(100%,180px);margin-bottom:12px}
+ .login h2{font-size:clamp(21px,6vw,26px)}
+ .login>p:not(#er){font-size:14px}
+ .login input,.login button{min-height:46px;padding:11px 12px;font-size:15px}
  .date-fields{grid-template-columns:minmax(0,1fr)}
  .payment-panel,.menu-panel{padding:13px}
  .payment-session-heading{align-items:flex-start;flex-wrap:wrap}
