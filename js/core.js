@@ -449,7 +449,7 @@ async function payRental(id){
  const update={rental_paid:Number(s.rental_paid||0)+amount,paid:Number(s.paid||0)+amount,method};
  const{data,error}=await db.from('sessions').update(update).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran tidak dicatat.');return}
- await refresh();detail(id,method)
+ await refresh();detail(id,method,false)
 }
 async function paySelectedMenu(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
@@ -461,7 +461,7 @@ async function paySelectedMenu(id){
  const method=$('#mt').value,update={items,menu_paid:Number(s.menu_paid||0)+amount,paid:Number(s.paid||0)+amount,method};
  const{data,error}=await db.from('sessions').update(update).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran menu tidak dicatat.');return}
- await refresh();detail(id,method)
+ await refresh();detail(id,method,false)
 }
 function editTime(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
