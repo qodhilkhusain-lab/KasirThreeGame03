@@ -162,14 +162,64 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
 .ov{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;padding:20px;background:#030713c9;backdrop-filter:blur(5px);animation:overlay-arrive .24s ease-out both}
 .ov.instant,.ov.instant .sheet{animation:none}
 .sheet{width:min(100%,620px);max-height:min(86vh,900px);overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:24px;border:1px solid #ffffff1b;border-radius:24px;background:#121d30;box-shadow:0 24px 70px #0008;animation:sheet-arrive .38s cubic-bezier(.2,.8,.2,1) both}
-.ov.menu-page-overlay{padding:0}
-.sheet.menu-page-sheet{display:flex;width:100%;height:100%;max-height:100%;overflow:hidden;padding:0;border:0;border-radius:0;background:#111b2d;box-shadow:none}
-.menu-page{display:flex;width:100%;min-height:0;flex-direction:column;padding:clamp(18px,4vw,36px) clamp(16px,5vw,56px) calc(18px + env(safe-area-inset-bottom))}
+.ov.menu-page-overlay{align-items:center;padding:20px}
+.sheet.menu-page-sheet{display:flex;width:min(100%,850px);height:min(90vh,900px);height:min(90dvh,900px);max-height:90dvh;overflow:hidden;padding:0;border:1px solid #ffffff1b;border-radius:24px;background:#111b2d;box-shadow:0 24px 70px #0008}
+.ov.transaction-page-overlay{align-items:center;padding:20px;background:#030713c9;backdrop-filter:blur(5px)}
+.sheet.transaction-page-sheet{width:min(100%,850px);height:auto;max-height:min(86vh,900px);max-height:min(86dvh,900px);padding:24px;border:1px solid #ffffff1b;border-radius:24px;background:#121d30;box-shadow:0 24px 70px #0008}
+.transaction-page-heading{display:flex;align-items:center;width:min(100%,850px);margin:0 auto 16px;padding-bottom:14px;border-bottom:1px solid #ffffff18}
+.transaction-page-heading>div{min-width:0}
+.transaction-page-heading h2{overflow-wrap:anywhere}
+.transaction-page-sheet .payment-panel{width:min(100%,850px);margin:0 auto}
+.transaction-page-sheet>.m,.transaction-page-sheet>.owner-live-time,.transaction-page-sheet>.payment-lines,.transaction-page-sheet>.transaction-details,.transaction-page-sheet>.menu-drawer-trigger,.transaction-page-sheet>.menu-panel,.transaction-page-sheet>.pri{width:min(100%,850px);margin-right:auto;margin-left:auto}
+.quick-finish-page{width:min(100%,720px);margin:0 auto}
+.quick-finish-heading{padding-bottom:14px;border-bottom:1px solid #ffffff18}
+.quick-finish-heading h2{margin-top:5px}
+.quick-finish-lines{margin:12px 0}
+.quick-finish-lines>div{display:flex;justify-content:space-between;gap:12px;padding:6px 2px}
+.quick-finish-orders{max-height:240px;overflow-y:auto;margin:12px 0;padding:4px 2px;border-top:1px solid #ffffff18;border-bottom:1px solid #ffffff18}
+.quick-finish-orders h4{margin:8px 0;color:var(--cyan)}
+.quick-finish-order{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 2px;border-bottom:1px solid #ffffff12}
+.quick-finish-order:last-child{border-bottom:0}
+.quick-finish-order>span{min-width:0}
+.quick-finish-order>span b{display:block;overflow-wrap:anywhere}
+.quick-finish-order>span small{margin-top:2px}
+.quick-finish-due{display:flex;justify-content:space-between;gap:12px;margin:12px 0;padding:13px 15px;border:1px solid #8b9cff55;border-radius:14px;background:linear-gradient(115deg,#2c3566,#252b50 62%,#173e4a)}
+.quick-finish-due b{font-size:20px;color:#c4ceff}
+.quick-finish-page>.pri{min-height:50px;margin-top:12px}
+.payroll-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;margin-bottom:16px}
+.payroll-summary .card{margin:0;padding:15px}
+.payroll-summary h3{margin-top:5px}
+.payroll-entry-card{margin-bottom:14px}
+.payroll-entry-card h3{margin:0 0 7px}
+.payroll-form-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;margin-top:12px}
+.payroll-form-row label{min-width:0;color:var(--muted);font-size:13px}
+.payroll-form-row input,.payroll-form-row select{display:block;width:100%;margin-top:5px}
+.payroll-form-row button{margin:0}
+.payroll-employee{margin-bottom:14px}
+.payroll-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+.payroll-values>div{min-width:0;padding:10px;border:1px solid #ffffff12;border-radius:11px;background:#0c1628}
+.payroll-values b{display:block;margin-top:3px;overflow-wrap:anywhere}
+.payroll-history{margin-top:14px;border-top:1px solid #ffffff18;padding-top:10px}
+.payroll-history summary{cursor:pointer;color:var(--cyan)}
+.payroll-history-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #ffffff12;font-size:12px}
+.payroll-history-row span{min-width:0}
+.payroll-history-row span small{display:block;margin-top:3px}
+.payroll-history-row b{text-align:right}
+.payroll-history-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.payroll-history-actions button{width:auto;min-height:30px;margin:0;padding:5px 8px;font-size:12px;line-height:1.2}
+.payroll-entry-row{display:grid;grid-template-columns:minmax(105px,auto) minmax(0,1fr) auto;align-items:center}
+.payroll-entry-row b{text-align:left;overflow-wrap:anywhere}
+.payroll-entry-row button{width:auto;min-height:32px;flex:0 0 auto;margin:0;padding:6px 9px;font-size:12px;line-height:1.2}
+.payroll-entry-check{display:flex;align-items:center;gap:7px;min-width:0;margin:0;padding:0;border:0;background:transparent;color:var(--text);font-size:12px}
+.payroll-entry-check input{width:18px;height:18px;flex:0 0 18px;margin:0;padding:0}
+.payroll-selection-total{margin-top:8px}
+.payroll-paid-button{margin-top:14px}
+.payroll-note{margin-top:12px;font-size:12px}
+.menu-page{display:flex;width:100%;height:100%;min-height:0;flex-direction:column;padding:clamp(18px,4vw,36px) clamp(16px,5vw,56px) calc(18px + env(safe-area-inset-bottom))}
 .menu-page-header{display:flex;align-items:center;gap:24px;padding-bottom:20px;border-bottom:1px solid #ffffff18}
 .menu-page-header>div{min-width:0}
 .menu-page-header .eyebrow{margin-bottom:4px}
 .menu-page-header h2{margin-bottom:3px}
-.menu-page-back{width:auto;flex:0 0 auto;margin:0;padding:11px 14px;border-color:#ffffff20;background:#0c1628;color:var(--text);font-size:14px}
 .menu-page-catalog{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:4px 2px}
 .menu-page-catalog .menu-category{margin:12px 0 20px}
 .menu-panel{margin:14px 0;padding:16px;border:1px solid #5de0dc35;border-radius:20px;background:linear-gradient(145deg,#132638f5,#111b2df5);box-shadow:0 12px 30px #03081530}
@@ -282,6 +332,8 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
  .login>p:not(#er){font-size:14px}
  .login input,.login button{min-height:46px;padding:11px 12px;font-size:15px}
  .date-fields{grid-template-columns:minmax(0,1fr)}
+ .payroll-values{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .payroll-form-row{grid-template-columns:minmax(0,1fr)}
  .payment-panel,.menu-panel{padding:13px}
  .payment-session-heading{align-items:flex-start;flex-wrap:wrap}
  .payment-session-actions{width:100%;justify-content:flex-end}
@@ -298,7 +350,6 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
  .menu-page{padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
  .menu-page-header{align-items:flex-start;flex-direction:column;gap:12px;padding-bottom:14px}
  .menu-page-header h2{font-size:clamp(23px,6vw,32px)}
- .menu-page-back{min-height:44px}
  .ov{align-items:flex-end;padding:0}
  .sheet{width:100%;max-height:88vh;max-height:88dvh;padding:20px 16px calc(20px + env(safe-area-inset-bottom));border-radius:24px 24px 0 0}
 }

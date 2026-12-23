@@ -1,6 +1,11 @@
-// Halaman OWNER: Laporan, Kasir, Katalog, Biaya
+// Halaman OWNER: Laporan, Kasir, Katalog, Biaya, Gaji
 let reportRange=null,reportSessions=[],reportFrom='',reportTo='',reportError='',reportStaff='';
 let expenseRange=null,expenseFrom='',expenseTo='',expenseError='';
+let payrollStaff=[],payrollDailyEntries=[],payrollPayments=[],payrollSelectedStaffId='',payrollWorkDate=dateKey(new Date()),payrollLoading=false,payrollError='',payrollRequest=0;
+const payrollPaymentLocks=new Set();
+const payrollEntryDeleteLocks=new Set();
+const payrollPaymentDeleteLocks=new Set();
+const payrollSelectedEntryIds=new Set();
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const categories=['Minuman','Makanan','Snack'];
 function resizeUnitPhoto(file){
@@ -49,17 +54,158 @@ function searchExpenses(){
  expenseRange=expenseFrom||expenseTo?{from:expenseFrom,to:expenseTo}:null;render()
 }
 function clearExpenseFilter(){expenseFrom='';expenseTo='';expenseError='';expenseRange=null;render()}
+async function readPayrollRows(queryPage){
+ const rows=[];let offset=0;
+ while(true){
+  const{data,error}=await queryPage().range(offset,offset+999);
+  if(error)throw new Error(error.message);
+  rows.push(...(data||[]));
+  if(!data||data.length<1000)return rows;
+  offset+=1000
+ }
+}
+async function loadOwnerPayroll(){
+ const request=++payrollRequest;
+ payrollLoading=true;payrollError='';render();
+ try{
+  const[staff,entries,payments]=await Promise.all([
+   readPayrollRows(()=>db.from('payroll_staff').select('id,name,created_at').order('name').order('id')),
+   readPayrollRows(()=>db.from('payroll_daily_entries').select('id,staff_id,work_date,salary_amount,bonus_amount,created_at').order('created_at',{ascending:false}).order('id',{ascending:false})),
+   readPayrollRows(()=>db.from('payroll_payouts').select('id,staff_id,salary_amount,bonus_amount,entry_count,entry_id_through,entry_ids,work_date_from,work_date_to,paid_date,paid_at').order('paid_at',{ascending:false}).order('id',{ascending:false}))
+  ]);
+  if(request!==payrollRequest)return;
+  payrollStaff=staff;payrollDailyEntries=entries;payrollPayments=payments;
+  if(!payrollStaff.some(person=>person.id==payrollSelectedStaffId))payrollSelectedStaffId=String(payrollStaff[0]?.id||'');
+  const pendingIds=new Set(payrollEntries().flatMap(person=>person.pendingEntries.map(entry=>String(entry.id))));
+  for(const entryId of payrollSelectedEntryIds)if(!pendingIds.has(entryId))payrollSelectedEntryIds.delete(entryId);
+  payrollLoading=false;render()
+ }catch(error){
+  if(request!==payrollRequest)return;
+  payrollError=`Gagal memuat data gaji: ${error instanceof Error?error.message:String(error)}. Pastikan migrasi sql/payroll.sql sudah dijalankan di Supabase.`;
+  payrollLoading=false;render()
+ }
+}
+function payrollEntries(){
+ const paymentsByStaff=new Map();
+ payrollPayments.forEach(payment=>{
+  const payments=paymentsByStaff.get(payment.staff_id)||[];
+  payments.push(payment);paymentsByStaff.set(payment.staff_id,payments)
+ });
+ return payrollStaff.map(staff=>{
+  const history=paymentsByStaff.get(staff.id)||[],paidEntryIds=new Set(history.flatMap(payment=>(payment.entry_ids||[]).map(id=>String(id))));
+  const pendingEntries=payrollDailyEntries.filter(entry=>entry.staff_id==staff.id&&!paidEntryIds.has(String(entry.id)));
+  const salaryDue=pendingEntries.reduce((total,entry)=>total+Number(entry.salary_amount||0),0),bonusDue=pendingEntries.reduce((total,entry)=>total+Number(entry.bonus_amount||0),0);
+  const paidSalary=history.reduce((total,payment)=>total+Number(payment.salary_amount||0),0),paidBonus=history.reduce((total,payment)=>total+Number(payment.bonus_amount||0),0);
+  const workdays=new Set(pendingEntries.map(entry=>entry.work_date)).size,dates=pendingEntries.map(entry=>entry.work_date).sort();
+  return{...staff,pendingEntries,salaryDue,bonusDue,paidSalary,paidBonus,workdays,workDateFrom:dates[0]||'',workDateTo:dates.at(-1)||''}
+ })
+}
+function choosePayrollStaff(staffId){payrollSelectedStaffId=staffId;render()}
+function choosePayrollWorkDate(workDate){payrollWorkDate=workDate;render()}
+function togglePayrollEntry(entryId,checked){
+ const scrollTop=document.querySelector('main')?.scrollTop||0;
+ if(checked)payrollSelectedEntryIds.add(String(entryId));
+ else payrollSelectedEntryIds.delete(String(entryId));
+ render();
+ const main=document.querySelector('main');
+ if(main)main.scrollTop=scrollTop
+}
+async function deletePayrollDailyEntry(entryId){
+ const lockId=String(entryId);
+ if(payrollEntryDeleteLocks.has(lockId))return;
+ const entry=payrollDailyEntries.find(item=>item.id==entryId),employee=payrollEntries().find(person=>person.pendingEntries.some(item=>item.id==entryId));
+ if(!entry||!employee){alert('Catatan tidak ditemukan atau sudah dibayar; hanya catatan yang belum dibayar yang dapat dihapus.');return}
+ if(!confirm(`Hapus catatan ${employee.name} tanggal ${new Date(`${entry.work_date}T00:00:00`).toLocaleDateString('id-ID')}?\nGaji: ${rp(entry.salary_amount)}\nBonus: ${rp(entry.bonus_amount)}\nSaldo belum dibayar akan berkurang.`))return;
+ payrollEntryDeleteLocks.add(lockId);
+ try{
+  const{data,error}=await db.from('payroll_daily_entries').delete().eq('id',entryId).eq('staff_id',employee.id).select('id').maybeSingle();
+  if(error||!data){alert(error?`Gagal menghapus catatan gaji: ${error.message}`:'Catatan tidak ditemukan atau sudah berubah. Muat ulang data.');return}
+  payrollDailyEntries=payrollDailyEntries.filter(item=>item.id!=entryId);payrollSelectedEntryIds.delete(lockId)
+ }catch(error){
+  alert(`Gagal menghapus catatan gaji: ${error instanceof Error?error.message:String(error)}`)
+ }finally{
+  payrollEntryDeleteLocks.delete(lockId);render()
+ }
+}
+async function deletePayrollPayment(paymentId){
+ const lockId=String(paymentId);
+ if(payrollPaymentDeleteLocks.has(lockId))return;
+ const payment=payrollPayments.find(item=>item.id==paymentId),employee=payrollStaff.find(person=>person.id==payment?.staff_id);
+ if(!payment||!employee){alert('Riwayat pembayaran tidak ditemukan atau sudah berubah. Muat ulang data.');return}
+ const paidDate=new Date(`${payment.paid_date}T00:00:00`).toLocaleDateString('id-ID');
+ if(!confirm(`Hapus riwayat pembayaran ${employee.name} tanggal ${paidDate} sebesar ${rp(Number(payment.salary_amount)+Number(payment.bonus_amount))}?\nPengeluaran gaji terkait juga akan dihapus dan tanggal kerja yang dibayar akan kembali menjadi belum dibayar.\nTindakan ini permanen.`))return;
+ payrollPaymentDeleteLocks.add(lockId);
+ try{
+  const{data,error}=await db.from('payroll_payouts').delete().eq('id',paymentId).eq('staff_id',employee.id).select('id').maybeSingle();
+  if(error||!data){alert(error?`Gagal menghapus riwayat pembayaran: ${error.message}`:'Riwayat pembayaran tidak ditemukan atau sudah berubah. Muat ulang data.');return}
+  payrollPayments=payrollPayments.filter(item=>item.id!=paymentId);
+  exps=exps.filter(item=>item.payroll_payout_id!=paymentId)
+ }catch(error){
+  alert(`Gagal menghapus riwayat pembayaran: ${error instanceof Error?error.message:String(error)}`)
+ }finally{
+  payrollPaymentDeleteLocks.delete(lockId);render()
+ }
+}
+async function addPayrollStaff(){
+ const name=$('#payrollNewStaffName').value.trim();
+ if(!name){alert('Nama karyawan wajib diisi.');return}
+ const existing=payrollStaff.find(person=>person.name.trim().toLocaleLowerCase('id')==name.toLocaleLowerCase('id'));
+ if(existing){payrollSelectedStaffId=String(existing.id);render();return}
+ const{data,error}=await db.from('payroll_staff').insert({name,created_by:me.id}).select('id').single();
+ if(error){alert(`Gagal menyimpan nama karyawan: ${error.message}`);return}
+ payrollSelectedStaffId=String(data.id);await loadOwnerPayroll()
+}
+async function savePayrollDailyEntry(){
+ const staffId=payrollSelectedStaffId,workDate=$('#payrollEntryDate').value,salary=Number($('#payrollEntrySalary').value),bonus=Number($('#payrollEntryBonus').value);
+ if(!staffId){alert('Tambahkan atau pilih nama karyawan terlebih dahulu.');return}
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(workDate)||dateKey(new Date(`${workDate}T00:00:00`))!==workDate){alert('Tanggal kerja tidak valid.');return}
+ if(!Number.isInteger(salary)||salary<0||salary>2147483647||!Number.isInteger(bonus)||bonus<0||bonus>2147483647||salary+bonus<=0){alert('Gaji dan bonus harus berupa bilangan bulat Rp 0–2.147.483.647, dan totalnya harus lebih dari nol.');return}
+ const existing=payrollDailyEntries.find(entry=>entry.staff_id==staffId&&entry.work_date==workDate),person=payrollEntries().find(entry=>entry.id==staffId);
+ if(existing&&!person?.pendingEntries.some(entry=>entry.id==existing.id)){alert('Catatan untuk tanggal ini sudah dibayarkan dan tidak dapat diubah.');return}
+ const result=existing
+  ?await db.from('payroll_daily_entries').update({salary_amount:salary,bonus_amount:bonus}).eq('id',existing.id).eq('staff_id',staffId).select('id').maybeSingle()
+  :await db.from('payroll_daily_entries').insert({staff_id:staffId,work_date:workDate,salary_amount:salary,bonus_amount:bonus,created_by:me.id}).select('id').single();
+ if(result.error||!result.data){alert(result.error?`Gagal menyimpan catatan gaji: ${result.error.message}`:'Catatan gaji berubah atau sudah dibayar. Muat ulang halaman.');return}
+ await loadOwnerPayroll()
+}
+async function recordPayrollPayment(staffId){
+ const lockId=String(staffId);
+ if(payrollPaymentLocks.has(lockId))return;
+ const entry=payrollEntries().find(person=>person.id==staffId);
+ const selectedEntries=entry?.pendingEntries.filter(item=>payrollSelectedEntryIds.has(String(item.id)))||[];
+ if(!entry||!selectedEntries.length){alert('Centang tanggal gaji yang akan dibayar.');return}
+ const salary=selectedEntries.reduce((total,item)=>total+Number(item.salary_amount||0),0),bonus=selectedEntries.reduce((total,item)=>total+Number(item.bonus_amount||0),0);
+ const selectedDates=selectedEntries.map(item=>item.work_date).sort(),entryIds=selectedEntries.map(item=>Number(item.id)),entryIdThrough=entryIds.reduce((max,id)=>Math.max(max,id),0),today=dateKey(new Date());
+ const selectedDatesLabel=selectedDates.map(date=>new Date(`${date}T00:00:00`).toLocaleDateString('id-ID')).join(', ');
+ if(!confirm(`Catat pembayaran ${entry.name} untuk tanggal ${selectedDatesLabel} sebesar ${rp(salary+bonus)}?\nGaji: ${rp(salary)}\nBonus: ${rp(bonus)}`))return;
+ payrollPaymentLocks.add(lockId);
+ const button=document.activeElement,restoreButton=()=>{if(button instanceof HTMLButtonElement)button.disabled=false};
+ if(button instanceof HTMLButtonElement)button.disabled=true;
+ try{
+  const{data,error}=await db.from('payroll_payouts').insert({staff_id:staffId,salary_amount:salary,bonus_amount:bonus,entry_count:selectedEntries.length,entry_id_through:entryIdThrough,entry_ids:entryIds,work_date_from:selectedDates[0],work_date_to:selectedDates[selectedDates.length-1],paid_date:today,paid_by:me.id}).select('id,staff_id,salary_amount,bonus_amount,entry_count,entry_id_through,entry_ids,work_date_from,work_date_to,paid_date,paid_at').single();
+  if(error||!data){restoreButton();alert(error?`Gagal mencatat pembayaran gaji: ${error.message}`:'Pembayaran belum dapat dipastikan tersimpan. Muat ulang data sebelum mencoba lagi.');return}
+  payrollPayments.unshift(data);
+  selectedEntries.forEach(item=>payrollSelectedEntryIds.delete(String(item.id)))
+  const paidWorkDates=selectedDates.map(date=>new Date(`${date}T00:00:00`).toLocaleDateString('id-ID')).join(', ');
+  const expense={id:`payroll-${data.id}`,category:'Gaji Karyawan',note:`Karyawan: ${entry.name} - Tanggal kerja: ${paidWorkDates} - Gaji: ${salary} - Bonus: ${bonus}`,amount:salary+bonus,date:today,created_by:me.id,author:{name:me.name||'Owner',role:'owner'},payroll_payout_id:data.id};
+  if(!exps.some(item=>item.payroll_payout_id==data.id))exps.unshift(expense)
+ }catch(error){
+  restoreButton();alert(`Gagal mencatat pembayaran gaji: ${error instanceof Error?error.message:String(error)}`)
+ }finally{
+  payrollPaymentLocks.delete(lockId);render()
+ }
+}
 function ownerSessionDetail(id){
  const s=sess.find(x=>x.id==id&&x.status=='open');if(!s){alert('Sesi aktif tidak ditemukan.');return}
+ detailPageSessionId=id;
  const payment=paymentState(s),orders=(s.items||[]).map(i=>`<li><span><b>${esc(i.name)} ×${Number(i.qty)||0}</b><small>${rp((Number(i.price)||0)*(Number(i.qty)||0))}</small></span></li>`).join('');
- modal(`<h3>Detail transaksi · ${esc(unitOf(s.unit_id).name)}</h3>
+ modal(`<div class="transaction-page-heading"><div><span class="eyebrow">DETAIL TRANSAKSI</span><h2>${esc(unitOf(s.unit_id).name)}</h2></div></div>
  <p class="m">${esc(s.staff_name||'Penjaga tidak dicatat')} · Shift ${esc(s.shift_name||'tidak dicatat')}</p>
  <div class="owner-live-time" data-live-session="${s.id}">${sessionTimeDisplayHtml(s)}<span class="tag ${timeUrgency(s)}" data-session-status>${timeStatus(s)}</span></div>
  <div class="payment-lines"><div><span>Rental</span><b>${rp(payment.rental)}</b></div><div><span>Menu</span><b>${rp(payment.menuTotal)}</b></div><div><span>Sudah dibayar</span><b>${rp(payment.rentalPaid+payment.menuPaid)}</b></div><div><span>Sisa tagihan</span><b>${rp(payment.due)}</b></div></div>
  <div class="transaction-details"><small>Mulai main: ${htmlText(new Date(s.started_at).toLocaleString('id-ID'))}</small><small>Selesai: ${s.ended_at?htmlText(new Date(s.ended_at).toLocaleString('id-ID')):'Belum tercatat'}</small></div>
  <button class="menu-drawer-trigger" onclick="openMenuDrawer()">Lihat menu dipesan</button>
- <section class="menu-panel owner-menu-panel"><div class="menu-panel-heading"><h4>Menu dipesan</h4><button class="menu-drawer-close" onclick="closeMenuDrawer()">Tutup</button></div>${orders?`<ul class="owner-menu-list">${orders}</ul>`:'<p class="m">Belum ada menu dipesan</p>'}</section>
- <button class="pri" onclick="shut()">Tutup</button>`);
+ <section class="menu-panel owner-menu-panel"><div class="menu-panel-heading"><h4>Menu dipesan</h4><button class="menu-drawer-close" onclick="closeMenuDrawer()">Tutup</button></div>${orders?`<ul class="owner-menu-list">${orders}</ul>`:'<p class="m">Belum ada menu dipesan</p>'}</section>`,true,true);
  configureMenuPanel('.owner-menu-panel')
 }
 const ownerMonitorView=()=>{
@@ -69,6 +215,40 @@ const ownerMonitorView=()=>{
   <div class="grid monitor-grid">${cards.map(({unit:u,session:s})=>{const urgency=s?timeUrgency(s):'';
    return `<article class="card monitor-card ${s?'monitor-active':'monitor-free'} ${urgency}" data-unit-id="${u.id}" ${s?`data-session-id="${s.id}" role="button" tabindex="0" aria-label="Lihat detail TV ${esc(u.name)}" onclick="ownerSessionDetail(${s.id})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();ownerSessionDetail(${s.id})}"`:''}><div class="monitor-top"><span class="monitor-indicator ${s?'in-use':''}"></span><span class="monitor-state">${s?'Sedang digunakan':'Tersedia'}</span><span class="tag unit-type">${esc(u.type)}</span></div><div class="monitor-unit-heading"><h3>${esc(u.name)}</h3><img class="unit-art" src="${htmlText(u.image_data||'assets/three-game-cashier.png')}" alt=""></div>${s?`${sessionTimeDisplayHtml(s)}<span class="tag ${urgency}" data-session-status>${timeStatus(s)}</span>`:'<p class="m monitor-hint">Belum ada sesi aktif</p>'}</article>`}).join('')||'<p class="m">Belum ada unit PS aktif di katalog.</p>'}</div>`;
 };
+function ownerPayrollView(){
+ const entries=payrollEntries(),sum=key=>entries.reduce((total,employee)=>total+employee[key],0);
+ const paidTotal=sum('paidSalary')+sum('paidBonus'),unpaidTotal=sum('salaryDue')+sum('bonusDue');
+ const selectedStaff=payrollStaff.find(person=>person.id==payrollSelectedStaffId),existing=payrollDailyEntries.find(entry=>entry.staff_id==payrollSelectedStaffId&&entry.work_date==payrollWorkDate);
+ const selectedEmployee=entries.find(person=>person.id==payrollSelectedStaffId),existingIsPending=!!existing&&!!selectedEmployee?.pendingEntries.some(entry=>entry.id==existing.id);
+ const existingIsPaid=!!existing&&!existingIsPending;
+ const staffOptions=payrollStaff.map(person=>`<option value="${esc(person.id)}" ${person.id==payrollSelectedStaffId?'selected':''}>${esc(person.name)}</option>`).join('');
+ const employeeCards=entries.map(employee=>{
+  const pendingEntries=employee.pendingEntries.slice().sort((a,b)=>b.work_date.localeCompare(a.work_date));
+  const selectedEntries=pendingEntries.filter(item=>payrollSelectedEntryIds.has(String(item.id))),selectedSalary=selectedEntries.reduce((total,item)=>total+Number(item.salary_amount||0),0),selectedBonus=selectedEntries.reduce((total,item)=>total+Number(item.bonus_amount||0),0);
+  const pendingRows=pendingEntries.map(item=>`<div class="payroll-history-row payroll-entry-row"><label class="payroll-entry-check"><input type="checkbox" ${payrollSelectedEntryIds.has(String(item.id))?'checked':''} onchange="togglePayrollEntry('${esc(item.id)}',this.checked)"><span>${new Date(`${item.work_date}T00:00:00`).toLocaleDateString('id-ID')}</span></label><b>Gaji ${rp(item.salary_amount)} · Bonus ${rp(item.bonus_amount)}</b><button onclick="deletePayrollDailyEntry('${esc(item.id)}')" ${payrollEntryDeleteLocks.has(String(item.id))?'disabled':''}>Hapus</button></div>`).join('');
+  const history=payrollPayments.filter(payment=>payment.staff_id==employee.id).map(payment=>{
+   const paidWorkDates=(payment.entry_ids||[]).map(id=>payrollDailyEntries.find(item=>item.id==id)?.work_date).filter(Boolean).sort().map(date=>new Date(`${date}T00:00:00`).toLocaleDateString('id-ID')).join(', ');
+   return `<div class="payroll-history-row"><span><b>${esc(employee.name)}</b><small>Dibayar ${new Date(`${payment.paid_date}T00:00:00`).toLocaleDateString('id-ID')} · Tanggal kerja: ${paidWorkDates||`${new Date(`${payment.work_date_from}T00:00:00`).toLocaleDateString('id-ID')} – ${new Date(`${payment.work_date_to}T00:00:00`).toLocaleDateString('id-ID')}`}</small></span><span class="payroll-history-actions"><b>Gaji ${rp(payment.salary_amount)} · Bonus ${rp(payment.bonus_amount)}</b><button onclick="deletePayrollPayment('${esc(payment.id)}')" ${payrollPaymentDeleteLocks.has(String(payment.id))?'disabled':''}>Hapus</button></span></div>`
+  }).join('');
+  const canPay=selectedEntries.length>0&&!payrollPaymentLocks.has(String(employee.id));
+  return `<section class="card payroll-employee">
+   <div class="row"><span><b>${esc(employee.name)}</b><small class="m">${employee.workdays} hari kerja · ${employee.pendingEntries.length} catatan belum dibayar</small></span><b>Belum dibayar ${rp(employee.salaryDue+employee.bonusDue)}</b></div>
+   <div class="payroll-values"><div><small>Sisa gaji</small><b>${rp(employee.salaryDue)}</b></div><div><small>Sisa bonus</small><b>${rp(employee.bonusDue)}</b></div><div><small>Gaji sudah dibayar (total)</small><b>${rp(employee.paidSalary)}</b></div><div><small>Bonus sudah dibayar (total)</small><b>${rp(employee.paidBonus)}</b></div></div>
+   ${pendingRows?`<details class="payroll-history" open><summary>Centang tanggal yang akan dibayar</summary>${pendingRows}<p class="m payroll-selection-total">${selectedEntries.length} tanggal dipilih · Gaji ${rp(selectedSalary)} · Bonus ${rp(selectedBonus)}</p></details>`:'<p class="m">Belum ada catatan harian yang menunggu pembayaran.</p>'}
+   <button class="pri payroll-paid-button" onclick="recordPayrollPayment('${esc(employee.id)}')" ${canPay?'':'disabled'}>Sudah dibayar · ${rp(selectedSalary+selectedBonus)}</button>
+   ${history?`<details class="payroll-history"><summary>Riwayat gaji yang sudah dibayarkan</summary>${history}</details>`:''}
+  </section>`
+ }).join('');
+ return `<section class="monitor-header"><div><span class="eyebrow">PENGGAJIAN</span><h2>Gaji & bonus karyawan</h2><p class="m">Masukkan nominal gaji dan bonus setiap hari secara manual.</p></div><button onclick="loadOwnerPayroll()" ${payrollLoading?'disabled':''}>Muat ulang data</button></section>
+  <section class="card payroll-entry-card"><h3>Daftarkan nama karyawan</h3><p class="m">Nama cukup didaftarkan sekali, lalu pilih dari daftar saat mengisi gaji harian berikutnya.</p><div class="payroll-form-row"><label>Nama karyawan<input id="payrollNewStaffName" type="text" maxlength="120" placeholder="Masukkan nama"></label><button onclick="addPayrollStaff()" ${payrollLoading?'disabled':''}>Tambah nama</button></div></section>
+  <section class="card payroll-entry-card"><h3>Catat gaji dan bonus harian</h3><div class="payroll-form-row"><label>Nama karyawan<select id="payrollStaffSelect" onchange="choosePayrollStaff(this.value)" ${payrollStaff.length?'':'disabled'}><option value="">Pilih karyawan</option>${staffOptions}</select></label><label>Tanggal kerja<input id="payrollEntryDate" type="date" value="${esc(payrollWorkDate)}" onchange="choosePayrollWorkDate(this.value)" ${selectedStaff?'':'disabled'}></label></div>
+   <div class="payroll-form-row"><label>Gaji hari ini (Rp)<input id="payrollEntrySalary" type="number" min="0" step="1" value="${existing?(Number(existing.salary_amount)||0):''}" placeholder="Contoh: 100000" ${selectedStaff&&!existingIsPaid?'':'disabled'}></label><label>Bonus hari ini (Rp)<input id="payrollEntryBonus" type="number" min="0" step="1" value="${existing?(Number(existing.bonus_amount)||0):''}" placeholder="Contoh: 15000" ${selectedStaff&&!existingIsPaid?'':'disabled'}></label><button onclick="savePayrollDailyEntry()" ${selectedStaff&&!existingIsPaid&&!payrollLoading?'':'disabled'}>${existingIsPending?'Perbarui catatan':'Simpan catatan harian'}</button></div>
+   ${existingIsPaid?'<p class="m">Catatan pada tanggal ini sudah dibayarkan dan dikunci. Pilih tanggal lain untuk menambah catatan.</p>':existingIsPending?'<p class="m">Catatan tanggal ini sudah ada dan belum dibayar; simpan untuk memperbarui nominalnya.</p>':''}</section>
+  ${payrollError?`<p class="error">${esc(payrollError)}</p>`:''}
+  ${payrollLoading?'<p class="m">Memuat data penggajian…</p>':payrollError?'<p class="m">Data gaji belum tersedia karena gagal dimuat.</p>':`<div class="payroll-summary"><div class="card"><small class="m">Total gaji belum dibayar</small><h3>${rp(sum('salaryDue'))}</h3></div><div class="card"><small class="m">Total bonus belum dibayar</small><h3>${rp(sum('bonusDue'))}</h3></div><div class="card"><small class="m">Total yang akan dibayar</small><h3>${rp(unpaidTotal)}</h3></div><div class="card"><small class="m">Total gaji sudah dibayar</small><h3>${rp(sum('paidSalary'))}</h3></div><div class="card"><small class="m">Total bonus sudah dibayar</small><h3>${rp(sum('paidBonus'))}</h3></div><div class="card"><small class="m">Total pembayaran tersimpan</small><h3>${rp(paidTotal)}</h3></div></div>
+  <h4>Saldo dan riwayat per karyawan</h4>${employeeCards||'<p class="m">Belum ada nama karyawan yang didaftarkan.</p>'}`}
+  <p class="m payroll-note">Centang tanggal yang ingin dibayar. Pembayaran tercatat sebagai pengeluaran Owner dan riwayat menyimpan karyawan, tanggal pembayaran, serta tanggal kerja yang dipilih.</p>`
+}
 const V={
  kasir:ownerMonitorView,
  laporan(){
@@ -94,7 +274,8 @@ const V={
   ${unitsList.map(u=>row(u,'unit')).join('')||'<p class="m">Belum ada unit PS</p>'}
   <h4>Daftar menu tambahan</h4><div class="card"><input id="pn" placeholder="Nama menu"><select id="pc">${categories.map(c=>`<option>${c}</option>`).join('')}</select><input id="pp" type="number" placeholder="Harga"><input id="ps" type="number" placeholder="Stok (kosong = tanpa batas)"><button class="pri" onclick="addP()">Tambah menu</button></div>
   ${productsList.map(p=>row(p,'product')).join('')||'<p class="m">Belum ada menu tambahan</p>'}`},
- biaya:ownerExpenseView
+ biaya:ownerExpenseView,
+ gaji:ownerPayrollView
 };
 
 async function searchReport(){
@@ -175,18 +356,21 @@ async function saveProduct(id){
 }
 function editExpense(id){
  const e=exps.find(x=>x.id==id);if(!e)return;
+ if(e.payroll_payout_id){alert('Pengeluaran gaji dikelola melalui riwayat pembayaran dan tidak dapat diedit.');return}
  modal(`<h3>Edit pengeluaran</h3><input id="editExpenseName" value="${esc(e.category)}" placeholder="Nama pengeluaran"><input id="editExpenseNote" value="${esc(e.note||'')}" placeholder="Keterangan"><input id="editExpenseAmount" type="number" value="${e.amount}" placeholder="Jumlah"><button class="pri" onclick="saveExpense(${id})">Simpan perubahan</button>`);
 }
 async function saveExpense(id){
+ if(exps.find(x=>x.id==id)?.payroll_payout_id){alert('Pengeluaran gaji dikelola melalui riwayat pembayaran dan tidak dapat diedit.');return}
  const category=$('#editExpenseName').value.trim(),note=$('#editExpenseNote').value.trim(),amount=Number($('#editExpenseAmount').value);
  if(!category||!Number.isInteger(amount)||amount<=0){alert('Nama pengeluaran dan jumlah yang valid wajib diisi.');return}
  const{data,error}=await db.from('expenses').update({category,note,amount}).eq('id',id).select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Pengeluaran tidak ditemukan atau tidak dapat diubah.');return}shut();refresh()
 }
 async function deleteExpense(id){
+ if(exps.find(x=>x.id==id)?.payroll_payout_id){alert('Pengeluaran gaji dikelola melalui riwayat pembayaran dan tidak dapat dihapus.');return}
  if(!confirm('Hapus catatan pengeluaran ini secara permanen?'))return;
  const{data,error}=await db.from('expenses').delete().eq('id',id).select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Pengeluaran tidak ditemukan atau tidak dapat dihapus.');return}refresh()
 }
 async function del(t,id){if(confirm('Hapus dari katalog?')){const{error}=await db.from(t).update({active:false}).eq('id',id);if(error){alert(error.message);return}refresh()}}
-boot('owner',[['laporan','📊','Laporan'],['kasir','🎮','Kasir'],['katalog','🗂','Katalog'],['biaya','💸','Biaya']],'laporan');
+boot('owner',[['laporan','📊','Laporan'],['kasir','🎮','Kasir'],['katalog','🗂','Katalog'],['biaya','💸','Biaya'],['gaji','💰','Gaji']],'laporan');

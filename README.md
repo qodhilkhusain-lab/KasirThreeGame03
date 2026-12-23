@@ -139,12 +139,29 @@ Owner:
 - Biaya: lihat biaya owner dan karyawan dalam rekap harian beserta nama
   pencatat. Owner dapat mencari berdasarkan rentang tanggal, mencatat,
   mengubah, atau menghapus pengeluaran.
+- Gaji: daftarkan nama karyawan sekali, lalu pilih nama tersebut saat mengisi
+  gaji dan bonus manual untuk setiap tanggal kerja. Saldo per karyawan dan total
+  yang belum dibayar akan terakumulasi, terpisah dari omzet. Centang tanggal
+  kerja yang ingin dibayar lalu tekan “Sudah dibayar”; riwayat mencatat nama
+  karyawan, tanggal pembayaran, dan tanggal kerja yang dipilih. Pembayaran
+  otomatis ditambahkan sebagai pengeluaran Owner. Catatan yang belum dibayar
+  dapat dihapus; saldo akan disesuaikan otomatis. Riwayat pembayaran juga dapat
+  dihapus; pengeluaran terkait ikut dihapus dan tanggal kerjanya kembali
+  berstatus belum dibayar.
 Karyawan:
 - Kasir: memulai sesi, mencatat menu, mengubah waktu, dan memproses pembayaran.
 - Sesi berdurasi terurut dari yang paling dekat selesai; indikator berubah
   kuning saat sisa 5 menit dan merah saat sisa 1 menit atau waktu habis.
 - Menu dapat dibayar per item; kelebihan pembayaran saat mengubah sesi ke LOSS
   menjadi kredit untuk mengurangi biaya berjalan.
+
+## Migrasi fitur gaji
+Untuk database yang sudah digunakan, buka `sql/payroll.sql`, salin seluruh
+isinya ke Supabase SQL Editor, lalu klik Run. Script ini membuat daftar nama,
+catatan gaji dan bonus harian, riwayat pembayaran, serta pengeluaran otomatis
+untuk pembayaran gaji. Instalasi baru yang menjalankan `sql/schema.sql` sudah
+menyertakan skema tersebut. Data dari versi penggajian sebelumnya tidak
+dihapus, tetapi tidak lagi dipakai oleh fitur ini.
 
 ## Masalah umum
 - Sebelum memakai fitur ubah waktu, foto unit, koreksi pesanan, pembayaran
