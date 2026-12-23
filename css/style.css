@@ -159,7 +159,7 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
 .app-nav small{margin-top:2px;font-size:11px}
 .ov{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;padding:20px;background:#030713c9;backdrop-filter:blur(5px);animation:overlay-arrive .24s ease-out both}
 .ov.instant,.ov.instant .sheet{animation:none}
-.sheet{width:min(100%,620px);max-height:min(86vh,900px);overflow:auto;padding:24px;border:1px solid #ffffff1b;border-radius:24px;background:#121d30;box-shadow:0 24px 70px #0008;animation:sheet-arrive .38s cubic-bezier(.2,.8,.2,1) both}
+.sheet{width:min(100%,620px);max-height:min(86vh,900px);overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:24px;border:1px solid #ffffff1b;border-radius:24px;background:#121d30;box-shadow:0 24px 70px #0008;animation:sheet-arrive .38s cubic-bezier(.2,.8,.2,1) both}
 .menu-panel{margin:14px 0;padding:16px;border:1px solid #5de0dc35;border-radius:20px;background:linear-gradient(145deg,#132638f5,#111b2df5);box-shadow:0 12px 30px #03081530}
 .menu-add-heading{margin-top:0}
 .menu-add-heading h4{margin:0}
@@ -255,7 +255,7 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
  .menu-drawer-trigger{display:block;margin:10px 0;padding:11px 12px;border-color:#5de0dc55;background:#12343c;color:#9be9e2;font-weight:700}
  .menu-drawer-close{display:block;width:auto;margin:0;padding:8px 11px;font-size:13px}
  #md.menu-open .menu-drawer-backdrop{display:block}
- #md .menu-panel.mobile-menu-drawer{position:fixed;top:0;right:0;bottom:0;z-index:11;display:none;width:min(88vw,420px);max-height:100dvh;overflow-y:auto;margin:0;padding:calc(18px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom));border-radius:20px 0 0 20px;box-shadow:-18px 0 48px #0008}
+ #md .menu-panel.mobile-menu-drawer{position:fixed;top:0;right:0;bottom:0;z-index:11;display:none;width:min(88vw,420px);max-height:100dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:0;padding:calc(18px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom));border-radius:20px 0 0 20px;box-shadow:-18px 0 48px #0008}
  #md.menu-open .menu-panel.mobile-menu-drawer{display:block}
 }
 @media(max-width:640px){
