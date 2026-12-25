@@ -97,6 +97,28 @@ p{line-height:1.55}
 .payment-buttons button{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:54px;margin:0;padding:14px 16px;font-size:15px;text-align:left}
 .payment-buttons button:disabled{opacity:.48;cursor:not-allowed}
 .payment-panel>.pri{min-height:54px;margin-top:20px;padding:14px 16px}
+.morph-button{
+ display:flex;align-items:center;justify-content:center;gap:9px;min-height:54px;
+ transition:width .24s cubic-bezier(.2,.8,.2,1),min-width .24s,border-radius .24s,padding .24s,background .24s,box-shadow .24s !important;
+}
+.morph-button-label{transition:opacity .12s ease !important}
+.morph-button-indicator{display:none;width:24px;height:24px;align-items:center;justify-content:center}
+.morph-button.is-shrinking,.morph-button.is-loading{
+ width:54px;min-width:54px;max-width:54px;min-height:54px;margin-right:auto;margin-left:auto;padding:0;
+ border-radius:50%;
+}
+.morph-button.is-shrinking .morph-button-label,.morph-button.is-loading .morph-button-label{position:absolute;opacity:0}
+.morph-button.is-loading{background:#202d48}
+.morph-button.is-shrinking:disabled,.morph-button.is-loading:disabled,.morph-button.is-complete:disabled{opacity:1}
+.morph-button.is-loading .morph-button-indicator,.morph-button.is-complete .morph-button-indicator{display:flex}
+.morph-button.is-loading .morph-button-indicator::before{
+ width:21px;height:21px;border:3px solid #ffffff50;border-top-color:#fff;border-radius:50%;
+ content:"";animation:morph-spin .7s linear infinite !important;
+}
+.morph-button.is-complete{
+ width:100%;max-width:none;min-height:54px;border-radius:12px;background:linear-gradient(115deg,#238b68,#1e765f);
+}
+.morph-button.is-complete .morph-button-indicator::before{content:"✓";color:#fff;font-size:24px;font-weight:800;line-height:1}
 .menu-drawer-trigger{display:none;margin:10px 0;padding:11px 12px;border-color:#5de0dc55;background:#12343c;color:#9be9e2;font-weight:700}
 .payment-panel .menu-drawer-trigger{display:block}
 .order-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #ffffff12}
@@ -295,6 +317,7 @@ a:active{transform:scale(.96);filter:brightness(1.2);transition-duration:.1s}
 @keyframes login-arrive{from{opacity:0;transform:translateY(20px) scale(.975)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes login-content-arrive{from{opacity:0;translate:0 12px}to{opacity:1;translate:0 0}}
 @keyframes login-glow-drift{from{opacity:.55;transform:translate(-54%,0) scale(.95)}to{opacity:1;transform:translate(-46%,14px) scale(1.08)}}
+@keyframes morph-spin{to{transform:rotate(360deg)}}
 @keyframes overlay-arrive{from{opacity:0}to{opacity:1}}
 @keyframes sheet-arrive{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
 @keyframes feature-enter{from{opacity:0;transform:translateY(9px) scale(.995)}to{opacity:1;transform:translateY(0) scale(1)}}

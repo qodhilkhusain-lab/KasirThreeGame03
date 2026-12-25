@@ -182,7 +182,7 @@ function sessionOrderHtml(s,id,selected=new Set()){
  const lines=menuLinePayments(s).lines;
  return (s.items||[]).map((i,index)=>{const line=lines[index],due=line?.due||0;return `<div class="order-item"><label class="menu-pay-choice"><input type="checkbox" class="menu-pay-select" value="${i.id}" onchange="updateSelectedMenu(${id})" ${selected.has(Number(i.id))?'checked':''} ${due?'':'disabled'}><span><b>${htmlText(i.name)} ×${i.qty}</b><small class="m">${rp(i.price*i.qty)} · ${due?`Sisa ${rp(due)}`:'Sudah dibayar'}</small></span></label><div class="item-actions"><button onclick="changeItem(${id},${i.id},-1)">−</button><button onclick="changeItem(${id},${i.id},1)">+</button><button onclick="removeItem(${id},${i.id})">Hapus</button></div></div>`}).join('')||'<p class="m">Belum ada menu dipesan</p>'
 }
-function detail(id,method='Tunai',animate=true,scrollToPayment=false){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name);
+function detail(id,method='Tunai',animate=true,scrollToPayment=false){const md=$('#md'),sheetScrollTop=$('#md .sheet')?.scrollTop||0,pageScrollTop=window.scrollY,focusedPaymentIndex=[...md.querySelectorAll('.payment-buttons button')].indexOf(document.activeElement),s=sess.find(x=>x.id==id),pay=paymentState(s),unitName=htmlText(unitOf(s.unit_id).name);
  const orderHtml=sessionOrderHtml(s,id);
  modal(`<div class="transaction-page-heading"><div><span class="eyebrow">DETAIL TRANSAKSI</span><h2>${unitName}</h2></div></div><div class="payment-panel">
   <div class="payment-session-heading"><div><h3>${unitName}</h3><div class="payment-live-time session-time-display" data-live-session="${id}" data-session-time><div class="session-time-countdown"><small>${timerLabel(s)}</small><strong id="detailTimer" data-session-timer>${timer(s)}</strong></div><div class="session-time-elapsed"><small>Sudah main</small><strong data-play-duration>${playedDuration(s)}</strong></div><small class="session-duration-note">Durasi diambil: ${s.planned_min?durationName(s.planned_min):'LOSS'}</small></div></div><div class="payment-session-actions"><button class="time-edit" onclick="editTime(${id})">Ubah waktu</button><button class="time-edit" onclick="moveSession(${id},$('#mt').value)">Pindah TV</button></div></div>
@@ -194,9 +194,21 @@ function detail(id,method='Tunai',animate=true,scrollToPayment=false){const md=$
   <button class="menu-drawer-trigger" onclick="openMenuPage(${id},$('#mt').value)">Tambah menu</button>
    <div class="payment-orders"><h4>Menu dipesan · pilih yang akan dibayar</h4>${orderHtml}</div>
   <div class="payment-buttons"><button onclick="payRental(${id})" ${pay.rentalDue?'':'disabled'}>Bayar rental <span id="payRentalAmount">${rp(pay.rentalDue)}</span></button><button id="paySelectedMenuButton" onclick="paySelectedMenu(${id})" disabled>Bayar menu yang dipilih <span id="payMenuAmount">${rp(0)}</span></button></div>
-  <button class="pri" onclick="fin(${id})">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></button>
+  <button class="pri morph-button" onclick="fin(${id},undefined,this)"><span class="morph-button-label">Selesaikan & bayar sisa <span id="payBalance">${rp(pay.due)}</span></span><span class="morph-button-indicator" aria-hidden="true"></span></button>
  </div>`,animate,detailPageSessionId==id);
- if(!animate){const sheet=$('#md .sheet');if(sheet)sheet.scrollTop=sheetScrollTop}
+ if(!animate){
+  const sheet=$('#md .sheet');
+  if(sheet)sheet.scrollTop=sheetScrollTop;
+  requestAnimationFrame(()=>{
+   const currentSheet=$('#md .sheet');
+   if(currentSheet)currentSheet.scrollTop=sheetScrollTop;
+   window.scrollTo(0,pageScrollTop);
+   if(focusedPaymentIndex>=0){
+    const focusedButton=$('#md .payment-buttons')?.querySelectorAll('button')[focusedPaymentIndex];
+    if(focusedButton&&!focusedButton.disabled)focusedButton.focus({preventScroll:true})
+   }
+  })
+ }
  updateSelectedMenu(id)
  if(scrollToPayment){
   closeMenuDrawer();
@@ -241,7 +253,7 @@ function quickFinish(id){
   <div class="quick-finish-orders"><h4>Menu yang diambil</h4>${orderRows}</div>
   <div class="quick-finish-due"><span>Sisa tagihan</span><b>${rp(due)}</b></div>
   <label class="quick-finish-method">Metode pembayaran<select id="quickFinishMethod"><option>Tunai</option><option>QRIS</option></select></label>
-  <button class="pri" onclick="fin(${id},$('#quickFinishMethod').value)">Selesaikan & bayar sisa ${rp(due)}</button>
+  <button class="pri morph-button" onclick="fin(${id},$('#quickFinishMethod').value,this)"><span class="morph-button-label">Selesaikan & bayar sisa ${rp(due)}</span><span class="morph-button-indicator" aria-hidden="true"></span></button>
  </section>`)
 }
 const sessionActionsHtml=(s,name)=>`<div class="session-utility-actions" aria-label="Pengaturan sesi TV ${htmlText(name)}" onclick="if(event.target.closest('button'))event.stopPropagation()"><button onclick="editTime(${s.id})">Ubah waktu</button><button onclick="moveSession(${s.id})">Pindah TV</button></div><div class="session-actions" aria-label="Aksi sesi TV ${htmlText(name)}" onclick="if(event.target.closest('button'))event.stopPropagation()"><button onclick="addMenuFromCard(${s.id})">Tambah menu</button><button onclick="openPayment(${s.id})">Bayar menu/rental</button><button class="session-finish" onclick="quickFinish(${s.id})">Selesaikan</button></div>`;
@@ -443,16 +455,20 @@ function updateSelectedMenu(id){
 }
 async function payRental(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
+ const appScrollTop=$('#app main')?.scrollTop||0;
  const pay=paymentState(s),amount=pay.rentalDue;
  if(amount<=0){alert('Tidak ada sisa tagihan untuk dibayar.');return}
  const method=$('#mt').value;
  const update={rental_paid:Number(s.rental_paid||0)+amount,paid:Number(s.paid||0)+amount,method};
  const{data,error}=await db.from('sessions').update(update).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran tidak dicatat.');return}
- await refresh();detail(id,method,false)
+ await refresh();
+ const main=$('#app main');if(main)main.scrollTop=appScrollTop;
+ detail(id,method,false)
 }
 async function paySelectedMenu(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
+ const appScrollTop=$('#app main')?.scrollTop||0;
  if(menuWriteQueues.get(id)?.running){alert('Tunggu sampai perubahan menu selesai disimpan sebelum melakukan pembayaran.');return}
  const selected=new Set([...document.querySelectorAll('#md .menu-pay-select:checked')].map(x=>Number(x.value))),lines=menuLinePayments(s).lines;
  const amount=lines.reduce((sum,line)=>sum+(selected.has(line.id)?line.due:0),0);
@@ -461,7 +477,9 @@ async function paySelectedMenu(id){
  const method=$('#mt').value,update={items,menu_paid:Number(s.menu_paid||0)+amount,paid:Number(s.paid||0)+amount,method};
  const{data,error}=await db.from('sessions').update(update).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran menu tidak dicatat.');return}
- await refresh();detail(id,method,false)
+ await refresh();
+ const main=$('#app main');if(main)main.scrollTop=appScrollTop;
+ detail(id,method,false)
 }
 function editTime(id){
  const s=sess.find(x=>x.id==id);if(!s)return;
@@ -485,7 +503,15 @@ async function changeToLoss(id){
  const{data,error}=await db.from('sessions').update({planned_min:null,planned_end_at:null}).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; mode tidak diubah.');return}shut(true);await refresh();detail(id)
 }
-async function fin(id,method){
+const finishButtonDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function fin(id,method,button){
+ if(button?.disabled)return;
+ button?.classList.add('is-shrinking');
+ if(button){button.disabled=true;button.setAttribute('aria-busy','true');button.setAttribute('aria-label','Memproses pembayaran')}
+ await finishButtonDelay(220);
+ button?.classList.remove('is-shrinking');
+ button?.classList.add('is-loading');
+ try{
  const s=sess.find(x=>x.id==id);if(!s)return;
  let finishingShift=me.role=='employee'?activeShift:null;
  if(me.role=='employee'&&!finishingShift){
@@ -501,7 +527,20 @@ async function fin(id,method){
  const attribution=finishingShift?{staff_id:me.id,staff_name:finishingShift.guard_name,shift_name:finishingShift.shift_name}:{};
  const{data,error}=await db.from('sessions').update({status:'done',ended_at:endedAt,rental_fee:rental,paid:total,rental_paid:rental,menu_paid:menuTotal,items,method:paymentMethod,...attribution}).eq('id',id).eq('status','open').select('id').maybeSingle();
  if(error||!data){alert(error?.message||'Sesi sudah ditutup; pembayaran akhir tidak dicatat.');return}
+ button?.classList.remove('is-loading');
+ button?.classList.add('is-complete');
+ button?.setAttribute('aria-label','Pembayaran selesai');
+ const label=button?.querySelector('.morph-button-label');
+ if(label)label.textContent='Selesai';
+ await finishButtonDelay(650);
  shut();refresh()
+ }finally{
+  if(button?.isConnected){
+   button.classList.remove('is-shrinking','is-loading','is-complete');
+   button.removeAttribute('aria-busy');button.removeAttribute('aria-label');
+   button.disabled=false
+  }
+ }
 }
 
 const kasirView=()=>{
